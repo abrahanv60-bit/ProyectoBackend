@@ -1,6 +1,6 @@
 using System.ComponentModel.DataAnnotations;
 
-namespace ProyectoBackend_PW2.Modules.Catalogo.DTOs;
+namespace Backend.Modules.Catalogo.DTOs;
 
 public class ProductoVarianteCreateDto
 {
@@ -50,7 +50,7 @@ public class ProductoVarianteUpdateDto
 public class ProductoVarianteResponseDto
 {
     public long VarianteId { get; set; }
-    public int ProductoId { get; set; }
+    public long ProductoId { get; set; }
     public string Sku { get; set; } = string.Empty;
     public string? CodigoBarras { get; set; }
     public decimal Precio { get; set; }

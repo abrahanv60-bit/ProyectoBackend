@@ -12,6 +12,7 @@ public class Empresa
     public decimal TasaComisionBase { get; set; } = 10.00m;
     public DateTime CreadoEn { get; set; } = DateTime.UtcNow;
 
+    public ICollection<Tienda> Tienda { get; set; } = [];
     public ICollection<EmpresaUsuario> EmpresasUsuarios { get; set; } = [];
     public ICollection<DocumentoEmpresa> DocumentosEmpresas { get; set; } = [];
     public ICollection<Sucursal> Sucursales { get; set; } = [];

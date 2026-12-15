@@ -1,8 +1,6 @@
 using Backend.Modules.InventarioCompra.Entities;
-using Backend.Modules.EmpresasTiendas.Entities;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Metadata.Builders;
-using ProyectoBackend_PW2.Modules.Catalogo.Entities;
 
 namespace Backend.Modules.InventarioCompra.Configurations;
 

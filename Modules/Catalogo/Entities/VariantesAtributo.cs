@@ -1,4 +1,4 @@
-namespace ProyectoBackend_PW2.Modules.Catalogo.Entities;
+namespace Backend.Modules.Catalogo.Entities;
 
 public class VariantesAtributo
 {

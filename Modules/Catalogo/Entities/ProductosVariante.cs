@@ -1,9 +1,9 @@
-namespace ProyectoBackend_PW2.Modules.Catalogo.Entities;
+namespace Backend.Modules.Catalogo.Entities;
 
 public class ProductoVariante
 {
     public long VarianteId { get; set; }
-    public int ProductoId { get; set; }
+    public long ProductoId { get; set; }
     public string Sku { get; set; } = string.Empty;
     public string? CodigoBarras { get; set; }
     public decimal Precio { get; set; }

@@ -1,3 +1,5 @@
+using Backend.Modules.EmpresasTiendas.Entities;
+
 namespace Backend.Modules.PedidosPromociones.Entities;
 
 public class PedidoEmpresa
@@ -5,7 +7,6 @@ public class PedidoEmpresa
     public long PedidoEmpresaId { get; set; }
     public long PedidoId { get; set; }
 
-    // TODO: Agregar FK hacia tiendas(tienda_id) ON DELETE RESTRICT cuando se integre Módulo 2 (EmpresasTiendas)
     public long TiendaId { get; set; }
 
     public short EstadoId { get; set; }
@@ -23,6 +24,7 @@ public class PedidoEmpresa
     public Pedido Pedido { get; set; } = null!;
     public EstadoPedido Estado { get; set; } = null!;
     public Promocion? PromocionTienda { get; set; }
+    public Tienda Tienda { get; set; } = null!;
     public ICollection<PedidoDetalle> Detalles { get; set; } = [];
     public ICollection<HistorialPedido> HistorialPedidos { get; set; } = [];
 }

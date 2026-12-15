@@ -1,5 +1,5 @@
 using Backend.Modules.EmpresasTiendas.Entities;
-using ProyectoBackend_PW2.Modules.Catalogo.Entities;
+using Backend.Modules.Catalogo.Entities;
 
 namespace Backend.Modules.InventarioCompra.Entities;
 

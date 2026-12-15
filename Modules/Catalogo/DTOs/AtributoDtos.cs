@@ -1,6 +1,6 @@
 using System.ComponentModel.DataAnnotations;
 
-namespace ProyectoBackend_PW2.Modules.Catalogo.DTOs;
+namespace Backend.Modules.Catalogo.DTOs;
 
 public class AtributoCreateDto
 {

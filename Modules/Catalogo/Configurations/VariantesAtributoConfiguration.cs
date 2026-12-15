@@ -1,8 +1,8 @@
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Metadata.Builders;
-using ProyectoBackend_PW2.Modules.Catalogo.Entities;
+using Backend.Modules.Catalogo.Entities;
 
-namespace ProyectoBackend_PW2.Modules.Catalogo.Configurations;
+namespace Backend.Modules.Catalogo.Configurations;
 
 public class VariantesAtributoConfiguration : IEntityTypeConfiguration<VariantesAtributo>
 {
