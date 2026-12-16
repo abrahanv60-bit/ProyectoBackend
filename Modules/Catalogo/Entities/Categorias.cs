@@ -1,14 +1,14 @@
-namespace ProyectoBackend_PW2.Modules.Catalogo.Entities;
+namespace Backend.Modules.Catalogo.Entities;
 
 public class Categorias
 {
-    public int CategoriaId { get; }
+    public int CategoriaId { get; set; }
     public int? CategoriaPadreId { get; set; }
-    public string Nombre { get; set; }
-    public string Slug { get; set; }
-    public int Nivel { get; set; }
-    public bool Activa { get; set; }
-    public Categorias CategoriaPadre { get; set; }
-    public ICollection<Categorias> Subcategorias { get; set; } = new List<Categorias>();
-    public ICollection<ProductosCategorias> ProductosCategorias { get; set; }
+    public string Nombre { get; set; } = string.Empty;
+    public string Slug { get; set; } = string.Empty;
+    public short Nivel { get; set; } = 1;
+    public bool Activa { get; set; } = true;
+    public Categorias? CategoriaPadre { get; set; }
+    public ICollection<Categorias> Subcategorias { get; set; } = [];
+    public ICollection<ProductosCategorias> ProductosCategorias { get; set; } = [];
 }

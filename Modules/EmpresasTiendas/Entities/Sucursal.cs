@@ -17,5 +17,6 @@ public class Sucursal
     public string? Telefono { get; set; }
     public bool Activa { get; set; } = true;
 
+    public ICollection<Tienda> Tienda { get; set; } = [];
     public ICollection<Almacen> Almacenes { get; set; } = [];
 }

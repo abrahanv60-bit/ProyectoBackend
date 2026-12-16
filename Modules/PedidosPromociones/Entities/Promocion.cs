@@ -1,3 +1,5 @@
+using Backend.Modules.EmpresasTiendas.Entities;
+
 namespace Backend.Modules.PedidosPromociones.Entities;
 
 public class Promocion
@@ -17,7 +19,7 @@ public class Promocion
     public int? UsosMaximos { get; set; }
     public int UsosActuales { get; set; } = 0;
     public bool Activa { get; set; } = true;
-
+    public Tienda? Tienda { get; set; }
     public ICollection<Pedido> Pedidos { get; set; } = [];
     public ICollection<PedidoEmpresa> PedidosEmpresas { get; set; } = [];
 }

@@ -1,10 +1,10 @@
 using Backend.Data;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
-using ProyectoBackend_PW2.Modules.Catalogo.DTOs;
-using ProyectoBackend_PW2.Modules.Catalogo.Entities;
+using Backend.Modules.Catalogo.DTOs;
+using Backend.Modules.Catalogo.Entities;
 
-namespace ProyectoBackend_PW2.Modules.Catalogo.Controllers;
+namespace Backend.Modules.Catalogo.Controllers;
 
 [ApiController]
 [Route("api/atributos")]

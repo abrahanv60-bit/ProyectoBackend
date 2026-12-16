@@ -10,4 +10,5 @@ public partial class AppDbContext
     public DbSet<DocumentoEmpresa> DocumentosEmpresas => Set<DocumentoEmpresa>();
     public DbSet<Sucursal> Sucursales => Set<Sucursal>();
     public DbSet<Almacen> Almacenes => Set<Almacen>();
+    public DbSet<Tienda> Tiendas => Set<Tienda>();
 }
