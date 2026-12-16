@@ -6,17 +6,17 @@ API Backend desarrollada en ASP.NET Core para la gestión integral del sistema, 
 
 ## Equipo de Desarrollo, Módulos y Tablas
 
-Distribución actual de responsabilidades para el seguimiento del proyecto:
+Distribución completa de responsabilidades para el seguimiento del proyecto:
 
 | Integrante | Módulo(s) | Tablas Asignadas | Estado |
 | :--- | :--- | :--- | :---: |
 | **Abraham Valeriano** | `UsuarioSeguridad` | `Auditoria`, `Direccion`, `Permiso`, `Rol`, `RolPermiso`, `Usuario`, `UsuarioRol` | En desarrollo |
+| **Leonardo Rafael Zenteno Sánchez** | `Empresas, Tiendas e Infraestructura` | `Empresas`, `Empresas_usuarios`, `Documentos_empresa`, `Sucursales`, `Tiendas`, `Almacenes` | En desarrollo |
 | **Carlos Miranda** | `Catálogo` | `Categorias`, `Marcas`, `Productos`, `Productos_categorias`, `Productos_imagenes` | En desarrollo |
 | **Leonardo Cáceres** | `InventarioCompra` | `Carritos`, `Carritos_detalles`, `Listas_deseos` | En desarrollo |
 | **Leonardo Cáceres** | `Catálogo` | `Productos_variantes`, `Variantes_atributos`, `Atributos` | En desarrollo |
 | **Gerson Cari** | `Pedidos` | `Estados_pedidos`, `Promociones`, `Pedidos`, `Pedidos_empresas`, `Pedidos_detalles`, `Historial_pedidos` | En desarrollo |
-| *(Por confirmar)* | *Pendiente* | *Pendiente de asignación* | Pendiente |
-| *(Por confirmar)* | *Pendiente* | *Pendiente de asignación* | Pendiente |
+| **Cristian Alexander Gareca** | `Pagos-Envíos` | `Auditoría`, `Envío`, `Metodo_Pago`, `Pago`, `Seguimiento_Envío` | En desarrollo |
 
 ---
 
