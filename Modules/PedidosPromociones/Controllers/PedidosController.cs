@@ -10,6 +10,7 @@ namespace Backend.Modules.PedidosPromociones.Controllers;
 
 [ApiController]
 [Route("api/[controller]")]
+[PedidosAuthorize]
 public class PedidosController : ControllerBase
 {
     private readonly AppDbContext _context;
@@ -24,13 +25,31 @@ public class PedidosController : ControllerBase
         [FromQuery] long? usuarioId,
         CancellationToken cancellationToken)
     {
+        var currentUser = HttpContext.GetPedidosAuthUser()!;
         var query = _context.Pedidos
             .AsNoTracking()
             .Include(p => p.Estado)
             .AsQueryable();
 
-        if (usuarioId.HasValue)
+        if (!currentUser.EsAdmin)
+        {
+            if (usuarioId.HasValue && usuarioId.Value != currentUser.UsuarioId)
+                return PedidosAuthHelper.ForbiddenResult("No tienes permiso para consultar los pedidos de otro usuario.");
+
+            if (usuarioId.HasValue)
+            {
+                query = query.Where(p => p.UsuarioId == currentUser.UsuarioId);
+            }
+            else
+            {
+                query = query.Where(p => p.UsuarioId == currentUser.UsuarioId
+                    || p.PedidosEmpresas.Any(pe => currentUser.TiendasIds.Contains(pe.TiendaId)));
+            }
+        }
+        else if (usuarioId.HasValue)
+        {
             query = query.Where(p => p.UsuarioId == usuarioId.Value);
+        }
 
         var pedidos = await query
             .OrderByDescending(p => p.CreadoEn)
@@ -44,6 +63,10 @@ public class PedidosController : ControllerBase
         long usuarioId,
         CancellationToken cancellationToken)
     {
+        var currentUser = HttpContext.GetPedidosAuthUser()!;
+        if (!currentUser.EsAdmin && usuarioId != currentUser.UsuarioId)
+            return PedidosAuthHelper.ForbiddenResult("No tienes permiso para consultar los pedidos de otro usuario.");
+
         var usuarioExiste = await _context.Usuarios
             .AnyAsync(u => u.UsuarioId == usuarioId, cancellationToken);
 
@@ -81,6 +104,14 @@ public class PedidosController : ControllerBase
         if (pedido is null)
             return NotFound(new { mensaje = $"Pedido con ID {id} no encontrado." });
 
+        var currentUser = HttpContext.GetPedidosAuthUser()!;
+        var tieneAcceso = currentUser.EsAdmin
+            || pedido.UsuarioId == currentUser.UsuarioId
+            || pedido.PedidosEmpresas.Any(pe => currentUser.TiendasIds.Contains(pe.TiendaId));
+
+        if (!tieneAcceso)
+            return PedidosAuthHelper.ForbiddenResult("No tienes permiso para acceder a este pedido.");
+
         return Ok(pedido);
     }
 
@@ -89,6 +120,12 @@ public class PedidosController : ControllerBase
         [FromBody] CrearPedidoRequestDto input,
         CancellationToken cancellationToken)
     {
+        var currentUser = HttpContext.GetPedidosAuthUser()!;
+        var usuarioIdObjetivo = input.UsuarioId <= 0 ? currentUser.UsuarioId : input.UsuarioId;
+
+        if (!currentUser.EsAdmin && usuarioIdObjetivo != currentUser.UsuarioId)
+            return PedidosAuthHelper.ForbiddenResult("No puedes crear un pedido a nombre de otro usuario.");
+
         if (input.Subpedidos.Count == 0)
             return BadRequest(new { mensaje = "El pedido debe incluir al menos un sub-pedido por tienda." });
 
@@ -105,10 +142,10 @@ public class PedidosController : ControllerBase
         }
 
         var usuarioExiste = await _context.Usuarios
-            .AnyAsync(u => u.UsuarioId == input.UsuarioId, cancellationToken);
+            .AnyAsync(u => u.UsuarioId == usuarioIdObjetivo, cancellationToken);
 
         if (!usuarioExiste)
-            return NotFound(new { mensaje = $"Usuario con ID {input.UsuarioId} no encontrado." });
+            return NotFound(new { mensaje = $"Usuario con ID {usuarioIdObjetivo} no encontrado." });
 
         var estadoGlobal = await _context.EstadosPedidos
             .AsNoTracking()
@@ -256,7 +293,7 @@ public class PedidosController : ControllerBase
         var pedido = new Pedido
         {
             NumeroPedido = numeroPedido,
-            UsuarioId = input.UsuarioId,
+            UsuarioId = usuarioIdObjetivo,
             EstadoId = input.EstadoId,
             PromocionId = input.PromocionId,
             DireccionEnvio = input.DireccionEnvio,
@@ -301,7 +338,7 @@ public class PedidosController : ControllerBase
                 PedidoEmpresaId = null,
                 EstadoAnteriorId = null,
                 EstadoNuevoId = pedido.EstadoId,
-                UsuarioCambioId = pedido.UsuarioId,
+                UsuarioCambioId = currentUser.UsuarioId,
                 Comentario = string.IsNullOrWhiteSpace(input.ComentarioInicial)
                     ? "Creación inicial del pedido."
                     : input.ComentarioInicial.Trim(),
@@ -317,7 +354,7 @@ public class PedidosController : ControllerBase
                 PedidoEmpresaId = sub.PedidoEmpresaId,
                 EstadoAnteriorId = null,
                 EstadoNuevoId = sub.EstadoId,
-                UsuarioCambioId = pedido.UsuarioId,
+                UsuarioCambioId = currentUser.UsuarioId,
                 Comentario = $"Creación inicial del sub-pedido para tienda {sub.TiendaId}.",
                 FechaCambio = ahora
             });
@@ -343,6 +380,13 @@ public class PedidosController : ControllerBase
         if (pedido is null)
             return NotFound(new { mensaje = $"Pedido con ID {id} no encontrado." });
 
+        var currentUser = HttpContext.GetPedidosAuthUser()!;
+        if (!currentUser.EsAdmin && pedido.UsuarioId != currentUser.UsuarioId)
+            return PedidosAuthHelper.ForbiddenResult("No tienes permiso para cambiar el estado de este pedido.");
+
+        if (input.UsuarioCambioId.HasValue && input.UsuarioCambioId.Value != currentUser.UsuarioId && !currentUser.EsAdmin)
+            return PedidosAuthHelper.ForbiddenResult("No puedes registrar cambios de estado a nombre de otro usuario.");
+
         var estadoNuevo = await _context.EstadosPedidos
             .AsNoTracking()
             .FirstOrDefaultAsync(e => e.EstadoId == input.EstadoNuevoId, cancellationToken);
@@ -367,13 +411,15 @@ public class PedidosController : ControllerBase
         var estadoAnteriorId = pedido.EstadoId;
         pedido.EstadoId = input.EstadoNuevoId;
 
+        var usuarioCambioId = input.UsuarioCambioId ?? currentUser.UsuarioId;
+
         var historial = new HistorialPedido
         {
             PedidoId = pedido.PedidoId,
             PedidoEmpresaId = null,
             EstadoAnteriorId = estadoAnteriorId,
             EstadoNuevoId = input.EstadoNuevoId,
-            UsuarioCambioId = input.UsuarioCambioId,
+            UsuarioCambioId = usuarioCambioId,
             Comentario = input.Comentario?.Trim(),
             FechaCambio = DateTime.UtcNow
         };

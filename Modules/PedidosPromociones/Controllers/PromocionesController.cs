@@ -9,6 +9,7 @@ namespace Backend.Modules.PedidosPromociones.Controllers;
 
 [ApiController]
 [Route("api/[controller]")]
+[PedidosAuthorize]
 public class PromocionesController : ControllerBase
 {
     private static readonly HashSet<string> TiposDescuentoPermitidos = ["PORCENTAJE", "MONTO_FIJO", "ENVIO_GRATIS"];
@@ -72,6 +73,15 @@ public class PromocionesController : ControllerBase
         if (error is not null)
             return BadRequest(new { mensaje = error });
 
+        var currentUser = HttpContext.GetPedidosAuthUser()!;
+        if (input.TiendaId.HasValue
+            && !currentUser.EsAdmin
+            && currentUser.TiendasIds.Count > 0
+            && !currentUser.TiendasIds.Contains(input.TiendaId.Value))
+        {
+            return PedidosAuthHelper.ForbiddenResult("No tienes permiso para crear promociones en otra tienda.");
+        }
+
         var codigoCupon = string.IsNullOrWhiteSpace(input.CodigoCupon)
             ? null
             : input.CodigoCupon.Trim().ToUpperInvariant();
@@ -117,6 +127,16 @@ public class PromocionesController : ControllerBase
 
         if (promocion is null)
             return NotFound(new { mensaje = $"Promoción con ID {id} no encontrada." });
+
+        var currentUser = HttpContext.GetPedidosAuthUser()!;
+        if (!currentUser.EsAdmin && currentUser.TiendasIds.Count > 0)
+        {
+            if ((promocion.TiendaId.HasValue && !currentUser.TiendasIds.Contains(promocion.TiendaId.Value))
+                || (input.TiendaId.HasValue && !currentUser.TiendasIds.Contains(input.TiendaId.Value)))
+            {
+                return PedidosAuthHelper.ForbiddenResult("No tienes permiso para modificar promociones de otra tienda.");
+            }
+        }
 
         var error = ValidarDatosPromocion(input);
         if (error is not null)
@@ -167,6 +187,15 @@ public class PromocionesController : ControllerBase
 
         if (promocion is null)
             return NotFound(new { mensaje = $"Promoción con ID {id} no encontrada." });
+
+        var currentUser = HttpContext.GetPedidosAuthUser()!;
+        if (promocion.TiendaId.HasValue
+            && !currentUser.EsAdmin
+            && currentUser.TiendasIds.Count > 0
+            && !currentUser.TiendasIds.Contains(promocion.TiendaId.Value))
+        {
+            return PedidosAuthHelper.ForbiddenResult("No tienes permiso para desactivar promociones de otra tienda.");
+        }
 
         promocion.Activa = false;
         await _context.SaveChangesAsync(cancellationToken);

@@ -1,6 +1,7 @@
 using Backend.Data;
 using Backend.Modules.PedidosPromociones.DTOs;
 using Backend.Modules.PedidosPromociones.Entities;
+using Backend.Modules.PedidosPromociones.Services;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 
@@ -8,6 +9,7 @@ namespace Backend.Modules.PedidosPromociones.Controllers;
 
 [ApiController]
 [Route("api/[controller]")]
+[PedidosAuthorize]
 public class EstadosPedidosController : ControllerBase
 {
     private static readonly HashSet<string> AmbitosPermitidos = ["GLOBAL", "SUBPEDIDO", "AMBOS"];

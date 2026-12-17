@@ -9,6 +9,7 @@ namespace Backend.Modules.PedidosPromociones.Controllers;
 
 [ApiController]
 [Route("api/[controller]")]
+[PedidosAuthorize]
 public class PedidosDetallesController : ControllerBase
 {
     private readonly AppDbContext _context;
@@ -23,11 +24,22 @@ public class PedidosDetallesController : ControllerBase
         long pedidoEmpresaId,
         CancellationToken cancellationToken)
     {
-        var subpedidoExiste = await _context.PedidosEmpresas
-            .AnyAsync(pe => pe.PedidoEmpresaId == pedidoEmpresaId, cancellationToken);
+        var subpedidoInfo = await _context.PedidosEmpresas
+            .AsNoTracking()
+            .Where(pe => pe.PedidoEmpresaId == pedidoEmpresaId)
+            .Select(pe => new { pe.TiendaId, PedidoUsuarioId = pe.Pedido.UsuarioId })
+            .FirstOrDefaultAsync(cancellationToken);
 
-        if (!subpedidoExiste)
+        if (subpedidoInfo is null)
             return NotFound(new { mensaje = $"Sub-pedido con ID {pedidoEmpresaId} no encontrado." });
+
+        var currentUser = HttpContext.GetPedidosAuthUser()!;
+        if (!currentUser.EsAdmin
+            && subpedidoInfo.PedidoUsuarioId != currentUser.UsuarioId
+            && !currentUser.TiendasIds.Contains(subpedidoInfo.TiendaId))
+        {
+            return PedidosAuthHelper.ForbiddenResult("No tienes permiso para acceder a los detalles de este sub-pedido.");
+        }
 
         var detalles = await _context.PedidosDetalles
             .AsNoTracking()
@@ -40,14 +52,29 @@ public class PedidosDetallesController : ControllerBase
     [HttpGet("{id:long}")]
     public async Task<ActionResult<PedidoDetalle>> GetById(long id, CancellationToken cancellationToken)
     {
-        var detalle = await _context.PedidosDetalles
+        var resultado = await _context.PedidosDetalles
             .AsNoTracking()
-            .FirstOrDefaultAsync(d => d.PedidoDetalleId == id, cancellationToken);
+            .Where(d => d.PedidoDetalleId == id)
+            .Select(d => new
+            {
+                Detalle = d,
+                d.PedidoEmpresa.TiendaId,
+                PedidoUsuarioId = d.PedidoEmpresa.Pedido.UsuarioId
+            })
+            .FirstOrDefaultAsync(cancellationToken);
 
-        if (detalle is null)
+        if (resultado is null)
             return NotFound(new { mensaje = $"Detalle con ID {id} no encontrado." });
 
-        return Ok(detalle);
+        var currentUser = HttpContext.GetPedidosAuthUser()!;
+        if (!currentUser.EsAdmin
+            && resultado.PedidoUsuarioId != currentUser.UsuarioId
+            && !currentUser.TiendasIds.Contains(resultado.TiendaId))
+        {
+            return PedidosAuthHelper.ForbiddenResult("No tienes permiso para acceder a este detalle de pedido.");
+        }
+
+        return Ok(resultado.Detalle);
     }
 
     [HttpPost]
@@ -66,6 +93,14 @@ public class PedidosDetallesController : ControllerBase
 
         if (subpedido is null)
             return NotFound(new { mensaje = $"Sub-pedido con ID {input.PedidoEmpresaId} no encontrado." });
+
+        var currentUser = HttpContext.GetPedidosAuthUser()!;
+        if (!currentUser.EsAdmin
+            && subpedido.Pedido.UsuarioId != currentUser.UsuarioId
+            && !currentUser.TiendasIds.Contains(subpedido.TiendaId))
+        {
+            return PedidosAuthHelper.ForbiddenResult("No tienes permiso para agregar detalles a este sub-pedido.");
+        }
 
         var (valido, errDet, detalle) = PedidosPromocionesHelper.ConstruirDetalle(input);
         if (!valido || detalle is null)
