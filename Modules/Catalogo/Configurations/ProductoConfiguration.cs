@@ -57,7 +57,7 @@ public class ProductoConfiguration : IEntityTypeConfiguration<Productos>
 
         builder.Property(x => x.TipoProducto)
             .HasColumnName("tipo_producto")
-            .HasMaxLength(254)
+            .HasMaxLength(20)
             .IsRequired()
             .HasDefaultValue("FISICO");
 

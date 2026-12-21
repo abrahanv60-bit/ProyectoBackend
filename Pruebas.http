@@ -1,0 +1,232 @@
+# Guía de pruebas del marketplace (VS Code: extensión "REST Client"; Visual Studio: abrir este archivo).
+# Ejecuta las peticiones EN ORDEN. Después de cada una, copia el ID de la respuesta
+# a la variable de arriba (@usuarioId, @empresaId, ...) antes de pasar a la siguiente.
+
+@host = http://localhost:5287
+@token = eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiIyIiwiZW1haWwiOiJ2ZW5kZWRvcjFAdGVzdC5jb20iLCJuYW1lIjoiSmVmZnJleSBFcHN0ZWluIiwicm9sZXMiOltdLCJlbXByZXNhc19pZHMiOltdLCJ0aWVuZGFzX2lkcyI6W10sImlzcyI6IkJhY2tlbmQuUGVkaWRvc1Byb21vY2lvbmVzIiwiYXVkIjoiQmFja2VuZC5QZWRpZG9zUHJvbW9jaW9uZXMiLCJpYXQiOjE3OTc4MTMzMjgsImV4cCI6MTc5Nzg0MjEyOH0.Q_hr-x8WPTsMhQ1aJiXMgP54BID3b3Asvzh7o5ExNjc
+@usuarioId = 2
+@rolId = 0
+@empresaId = 0
+@direccionId = 0
+@tiendaId = 0
+@almacenId = 0
+@productoId = 0
+@varianteId = 0
+@inventarioId = 0
+@tokenInvitado =
+
+### ===== 1. Registro (devuelve token y usuarioId) =====
+POST {{host}}/api/PedidosAuth/register
+Content-Type: application/json
+
+{
+  "email": "vendedor1@test.com",
+  "password": "ded123",
+  "nombres": "Jeffrey",
+  "apellidos": "Epstein",
+  "telefono": "9999999"
+}
+
+### Login (si ya existe el usuario). Copia "token" a @token
+POST {{host}}/api/PedidosAuth/login
+Content-Type: application/json
+
+{ "email": "vendedor@test.com", "password": "Clave12345" }
+
+### Debe responder 200 con tus datos; sin el header Authorization debe dar 401
+GET {{host}}/api/PedidosAuth/me
+Authorization: Bearer {{token}}
+
+### ===== 2. Rol de empresa (copia rolId) =====
+POST {{host}}/api/Roles
+Content-Type: application/json
+
+{ "nombre": "PROPIETARIO", "ambito": "EMPRESA", "descripcion": "Dueño de empresa" }
+
+### ===== 3. Empresa (copia empresaId) =====
+POST {{host}}/api/empresas
+Content-Type: application/json
+
+{
+  "razonSocial": "Tienda Demo SRL",
+  "nombreComercial": "Tienda Demo",
+  "identificacionFiscal": "1234567011",
+  "emailCorporativo": "contacto@tiendademo.com",
+  "telefonoCorporativo": "70000001"
+}
+
+### ===== 4. Vincular el usuario a la empresa =====
+# Sin este paso, tiendas, inventarios y movimientos responden 403.
+POST {{host}}/api/empresas/{{empresaId}}/usuarios
+Content-Type: application/json
+
+{ "usuarioId": {{usuarioId}}, "rolId": {{rolId}} }
+
+### ===== 5. Dirección (copia direccionId) =====
+POST {{host}}/api/Direcciones
+Content-Type: application/json
+
+{
+  "paisIso": "BO",
+  "departamentoEstado": "Tarija",
+  "ciudad": "Tarija",
+  "codigoPostal": "0000",
+  "lineaDireccion1": "Calle Bolívar 123",
+  "esPrincipal": true
+}
+
+### ===== 6. Tienda (copia tiendaId) =====
+POST {{host}}/api/tiendas
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{
+  "empresaId": {{empresaId}},
+  "nombreTienda": "Tienda Demo",
+  "slug": "tienda-demo",
+  "monedaDefecto": "BOB",
+  "zonaHoraria": "America/La_Paz",
+  "tiempoPreparacionHoras": 24
+}
+
+### Lista pública (no necesita token): debe mostrar la tienda
+GET {{host}}/api/tiendas
+
+### Slug repetido: debe dar 400 "El slug ya está en uso."
+POST {{host}}/api/tiendas
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{ "empresaId": {{empresaId}}, "nombreTienda": "Otra", "slug": "tienda-demo", "monedaDefecto": "BOB", "zonaHoraria": "America/La_Paz" }
+
+### ===== 7. Almacén (copia almacenId) =====
+POST {{host}}/api/empresas/{{empresaId}}/almacenes
+Content-Type: application/json
+
+{ "direccionId": {{direccionId}}, "nombre": "Almacén central", "codigoAlmacen": "ALM-01" }
+
+### ===== 8. Producto PUBLICADO (copia productoId) =====
+# El tipo de dato de tiendaId ahora es long; si el producto se crea, la relación con tiendas funciona.
+POST {{host}}/api/productos
+Content-Type: application/json
+
+{
+  "tiendaId": {{tiendaId}},
+  "nombre": "Polera básica",
+  "slug": "polera-basica",
+  "descripcionCorta": "Polera de algodón",
+  "tipoProducto": "FISICO",
+  "estado": "PUBLICADO"
+}
+
+### ===== 9. Variante (copia varianteId) =====
+POST {{host}}/api/productos-variantes
+Content-Type: application/json
+
+{ "productoId": {{productoId}}, "sku": "POL-001-M", "precio": 85.50, "esDefault": true, "activa": true }
+
+### ===== 10. Inventario (copia inventarioId). Nace con stock 0 =====
+POST {{host}}/api/inventarios
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{ "almacenId": {{almacenId}}, "varianteId": {{varianteId}}, "stockMinimo": 5 }
+
+### Duplicado: debe dar 409
+POST {{host}}/api/inventarios
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{ "almacenId": {{almacenId}}, "varianteId": {{varianteId}}, "stockMinimo": 5 }
+
+### ===== 11. Movimientos de stock =====
+# ENTRADA 50 -> stockDisponible = 50
+POST {{host}}/api/movimientos-inventario
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{ "inventarioId": {{inventarioId}}, "tipoMovimiento": "ENTRADA", "cantidad": 50, "motivo": "Compra inicial" }
+
+### RESERVA 5 -> disponible 45, reservado 5
+POST {{host}}/api/movimientos-inventario
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{ "inventarioId": {{inventarioId}}, "tipoMovimiento": "RESERVA", "cantidad": 5 }
+
+### SALIDA de 100 -> debe dar 409 "Stock insuficiente" y NO cambiar nada
+POST {{host}}/api/movimientos-inventario
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{ "inventarioId": {{inventarioId}}, "tipoMovimiento": "SALIDA", "cantidad": 100 }
+
+### Verifica: stockDisponible 45, stockReservado 5
+GET {{host}}/api/inventarios/{{inventarioId}}
+Authorization: Bearer {{token}}
+
+### Historial: debe tener 2 movimientos (ENTRADA y RESERVA)
+GET {{host}}/api/movimientos-inventario?inventarioId={{inventarioId}}
+Authorization: Bearer {{token}}
+
+### Sin token: debe dar 401
+GET {{host}}/api/inventarios
+
+### ===== 12. Carrito de usuario con sesión =====
+POST {{host}}/api/carritos/actual/detalles
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{ "varianteId": {{varianteId}}, "cantidad": 2 }
+
+### Repetir la misma variante suma la cantidad (queda en 4)
+POST {{host}}/api/carritos/actual/detalles
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{ "varianteId": {{varianteId}}, "cantidad": 2 }
+
+###
+GET {{host}}/api/carritos/actual
+Authorization: Bearer {{token}}
+
+### ===== 13. Carrito de invitado (sin Authorization). Copia "tokenSesion" a @tokenInvitado =====
+POST {{host}}/api/carritos/actual/detalles
+Content-Type: application/json
+
+{ "varianteId": {{varianteId}}, "cantidad": 1 }
+
+###
+GET {{host}}/api/carritos/actual
+X-Token-Sesion: {{tokenInvitado}}
+
+### ===== 14. Lista de deseos =====
+POST {{host}}/api/listas-deseos
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{ "varianteId": {{varianteId}} }
+
+### Repetir: debe dar 409
+POST {{host}}/api/listas-deseos
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{ "varianteId": {{varianteId}} }
+
+###
+GET {{host}}/api/listas-deseos
+Authorization: Bearer {{token}}
+
+### ===== 15. Seguridad de contraseñas =====
+# Crea un usuario por la ruta de Usuarios; la respuesta NO debe incluir passwordHash.
+POST {{host}}/api/Usuarios
+Content-Type: application/json
+
+{ "email": "otro@test.com", "password": "Clave12345", "nombres": "Otro", "apellidos": "Usuario" }
+
+### Ese usuario debe poder iniciar sesión con su contraseña
+POST {{host}}/api/PedidosAuth/login
+Content-Type: application/json
+
+{ "email": "otro@test.com", "password": "Clave12345" }

@@ -6,7 +6,6 @@ public class Promocion
 {
     public long PromocionId { get; set; }
 
-    // TODO: Agregar FK hacia tiendas(tienda_id) ON DELETE CASCADE cuando se integre Módulo 2 (EmpresasTiendas)
     public long? TiendaId { get; set; }
 
     public string Nombre { get; set; } = string.Empty;

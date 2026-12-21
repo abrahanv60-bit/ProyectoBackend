@@ -20,7 +20,7 @@ public class AuditoriaController : ControllerBase
     [HttpGet]
     public async Task<ActionResult<IEnumerable<AuditoriaResponseDto>>> GetAll()
     {
-        var auditorias = await _context.Set<Entities.Auditoria>()
+        var auditorias = await _context.Auditorias
             .AsNoTracking()
             .OrderByDescending(a => a.FechaEvento)
             .Select(a => new AuditoriaResponseDto(
@@ -44,7 +44,7 @@ public class AuditoriaController : ControllerBase
     [HttpGet("{id:long}")]
     public async Task<ActionResult<AuditoriaResponseDto>> GetById(long id)
     {
-        var auditoria = await _context.Set<Entities.Auditoria>()
+        var auditoria = await _context.Auditorias
             .AsNoTracking()
             .Where(a => a.AuditoriaId == id)
             .Select(a => new AuditoriaResponseDto(
@@ -71,7 +71,7 @@ public class AuditoriaController : ControllerBase
     [HttpGet("usuario/{usuarioId:long}")]
     public async Task<ActionResult<IEnumerable<AuditoriaResponseDto>>> GetByUsuario(long usuarioId)
     {
-        var auditorias = await _context.Set<Entities.Auditoria>()
+        var auditorias = await _context.Auditorias
             .AsNoTracking()
             .Where(a => a.UsuarioId == usuarioId)
             .OrderByDescending(a => a.FechaEvento)
@@ -96,7 +96,7 @@ public class AuditoriaController : ControllerBase
     [HttpGet("tabla/{tabla}")]
     public async Task<ActionResult<IEnumerable<AuditoriaResponseDto>>> GetByTabla(string tabla)
     {
-        var auditorias = await _context.Set<Entities.Auditoria>()
+        var auditorias = await _context.Auditorias
             .AsNoTracking()
             .Where(a => a.TablaAfectada == tabla)
             .OrderByDescending(a => a.FechaEvento)

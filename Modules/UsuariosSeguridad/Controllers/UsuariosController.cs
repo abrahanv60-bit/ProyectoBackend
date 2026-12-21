@@ -1,4 +1,7 @@
 using Backend.Data;
+using Backend.Modules.PedidosPromociones.Services;
+using Backend.Modules.UsuariosSeguridad.DTOs.Usuarios;
+using Backend.Modules.UsuariosSeguridad.DTOs.UsuariosRoles;
 using Backend.Modules.UsuariosSeguridad.Entities;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
@@ -9,7 +12,6 @@ namespace Backend.Modules.UsuariosSeguridad.Controllers;
 [Route("api/[controller]")]
 public class UsuariosController : ControllerBase
 {
-    private static readonly HashSet<string> EstadosPermitidos = ["ACTIVO", "INACTIVO", "SUSPENDIDO"];
     private readonly AppDbContext _context;
 
     public UsuariosController(AppDbContext context)
@@ -18,7 +20,7 @@ public class UsuariosController : ControllerBase
     }
 
     [HttpGet]
-    public async Task<ActionResult<IEnumerable<Usuario>>> GetAll(CancellationToken cancellationToken)
+    public async Task<ActionResult<IEnumerable<UsuarioResponseDto>>> GetAll(CancellationToken cancellationToken)
     {
         var usuarios = await _context.Usuarios
             .AsNoTracking()
@@ -26,53 +28,43 @@ public class UsuariosController : ControllerBase
                 .ThenInclude(ur => ur.Rol)
             .ToListAsync(cancellationToken);
 
-        return Ok(usuarios);
+        return Ok(usuarios.Select(ToDto));
     }
 
     [HttpGet("{id:long}")]
-    public async Task<ActionResult<Usuario>> GetById(long id, CancellationToken cancellationToken)
+    public async Task<ActionResult<UsuarioResponseDto>> GetById(long id, CancellationToken cancellationToken)
     {
         var usuario = await _context.Usuarios
             .AsNoTracking()
             .Include(u => u.UsuariosRoles)
                 .ThenInclude(ur => ur.Rol)
-            .Include(u => u.Direcciones)
             .FirstOrDefaultAsync(u => u.UsuarioId == id, cancellationToken);
 
         if (usuario is null)
             return NotFound(new { mensaje = $"Usuario con ID {id} no encontrado." });
 
-        return Ok(usuario);
+        return Ok(ToDto(usuario));
     }
 
     [HttpPost]
-    public async Task<ActionResult<Usuario>> Create([FromBody] Usuario input, CancellationToken cancellationToken)
+    public async Task<ActionResult<UsuarioResponseDto>> Create(
+        [FromBody] CrearUsuarioDto input,
+        CancellationToken cancellationToken)
     {
-        if (!EstadosPermitidos.Contains(input.Estado))
-        {
-            return BadRequest(new
-            {
-                mensaje = "Estado inválido. Valores permitidos: ACTIVO, INACTIVO, SUSPENDIDO."
-            });
-        }
+        // Mismo formato de email que usa el login.
+        var email = input.Email.Trim().ToLowerInvariant();
 
-        var emailExiste = await _context.Usuarios
-            .AnyAsync(u => u.Email == input.Email, cancellationToken);
-
-        if (emailExiste)
-            return Conflict(new { mensaje = $"Ya existe un usuario con el email '{input.Email}'." });
+        if (await _context.Usuarios.AnyAsync(u => u.Email.ToLower() == email, cancellationToken))
+            return Conflict(new { mensaje = $"Ya existe un usuario con el email '{email}'." });
 
         var ahora = DateTime.UtcNow;
         var usuario = new Usuario
         {
-            Email = input.Email,
-            PasswordHash = input.PasswordHash,
-            Nombres = input.Nombres,
-            Apellidos = input.Apellidos,
+            Email = email,
+            PasswordHash = PedidosPasswordHasher.HashPassword(input.Password),
+            Nombres = input.Nombres.Trim(),
+            Apellidos = input.Apellidos.Trim(),
             Telefono = input.Telefono,
-            Estado = input.Estado,
-            EmailVerificado = input.EmailVerificado,
-            UltimoAcceso = input.UltimoAcceso,
             CreadoEn = ahora,
             ActualizadoEn = ahora
         };
@@ -80,11 +72,14 @@ public class UsuariosController : ControllerBase
         _context.Usuarios.Add(usuario);
         await _context.SaveChangesAsync(cancellationToken);
 
-        return CreatedAtAction(nameof(GetById), new { id = usuario.UsuarioId }, usuario);
+        return CreatedAtAction(nameof(GetById), new { id = usuario.UsuarioId }, ToDto(usuario));
     }
 
     [HttpPut("{id:long}")]
-    public async Task<ActionResult<Usuario>> Update(long id, [FromBody] Usuario input, CancellationToken cancellationToken)
+    public async Task<IActionResult> Update(
+        long id,
+        [FromBody] ActualizarUsuarioDto input,
+        CancellationToken cancellationToken)
     {
         var usuario = await _context.Usuarios
             .FirstOrDefaultAsync(u => u.UsuarioId == id, cancellationToken);
@@ -92,33 +87,32 @@ public class UsuariosController : ControllerBase
         if (usuario is null)
             return NotFound(new { mensaje = $"Usuario con ID {id} no encontrado." });
 
-        if (!EstadosPermitidos.Contains(input.Estado))
-        {
-            return BadRequest(new
-            {
-                mensaje = "Estado inválido. Valores permitidos: ACTIVO, INACTIVO, SUSPENDIDO."
-            });
-        }
-
-        var emailDuplicado = await _context.Usuarios
-            .AnyAsync(u => u.Email == input.Email && u.UsuarioId != id, cancellationToken);
-
-        if (emailDuplicado)
-            return Conflict(new { mensaje = $"El email '{input.Email}' ya está en uso por otro usuario." });
-
-        usuario.Email = input.Email;
-        usuario.PasswordHash = input.PasswordHash;
-        usuario.Nombres = input.Nombres;
-        usuario.Apellidos = input.Apellidos;
+        usuario.Nombres = input.Nombres.Trim();
+        usuario.Apellidos = input.Apellidos.Trim();
         usuario.Telefono = input.Telefono;
-        usuario.Estado = input.Estado;
-        usuario.EmailVerificado = input.EmailVerificado;
-        usuario.UltimoAcceso = input.UltimoAcceso;
         usuario.ActualizadoEn = DateTime.UtcNow;
 
         await _context.SaveChangesAsync(cancellationToken);
+        return NoContent();
+    }
 
-        return Ok(usuario);
+    [HttpPatch("{id:long}/estado")]
+    public async Task<IActionResult> CambiarEstado(
+        long id,
+        [FromBody] CambiarEstadoUsuarioDto input,
+        CancellationToken cancellationToken)
+    {
+        var usuario = await _context.Usuarios
+            .FirstOrDefaultAsync(u => u.UsuarioId == id, cancellationToken);
+
+        if (usuario is null)
+            return NotFound(new { mensaje = $"Usuario con ID {id} no encontrado." });
+
+        usuario.Estado = input.Estado;
+        usuario.ActualizadoEn = DateTime.UtcNow;
+
+        await _context.SaveChangesAsync(cancellationToken);
+        return NoContent();
     }
 
     [HttpDelete("{id:long}")]
@@ -202,4 +196,26 @@ public class UsuariosController : ControllerBase
 
         return NoContent();
     }
+
+    private static UsuarioResponseDto ToDto(Usuario u) => new()
+    {
+        UsuarioId = u.UsuarioId,
+        Email = u.Email,
+        Nombres = u.Nombres,
+        Apellidos = u.Apellidos,
+        Telefono = u.Telefono,
+        Estado = u.Estado,
+        EmailVerificado = u.EmailVerificado,
+        UltimoAcceso = u.UltimoAcceso,
+        CreadoEn = u.CreadoEn,
+        ActualizadoEn = u.ActualizadoEn,
+        Roles = u.UsuariosRoles.Select(ur => new UsuarioRolResponseDto
+        {
+            UsuarioId = ur.UsuarioId,
+            RolId = ur.RolId,
+            NombreRol = ur.Rol.Nombre,
+            Ambito = ur.Rol.Ambito,
+            AsignadoEn = ur.AsignadoEn
+        }).ToList()
+    };
 }

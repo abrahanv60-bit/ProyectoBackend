@@ -5,7 +5,7 @@ namespace Backend.Modules.Catalogo.DTOs;
 public class ProductoVarianteCreateDto
 {
     [Range(1, int.MaxValue, ErrorMessage = "producto_id debe ser mayor que cero.")]
-    public int ProductoId { get; set; }
+    public long ProductoId { get; set; }
 
     [Required, MaxLength(60)]
     public string Sku { get; set; } = string.Empty;

@@ -71,6 +71,13 @@ public class EnvioConfiguration : IEntityTypeConfiguration<Envio>
         builder.HasOne<Backend.Modules.EmpresasTiendas.Entities.Almacen>()
             .WithMany()
             .HasForeignKey(e => e.AlmacenOrigenId)
-            .OnDelete(DeleteBehavior.SetNull);
+            .HasConstraintName("fk_envios_almacen_origen_id")
+            .OnDelete(DeleteBehavior.NoAction);
+
+        builder.HasOne<Backend.Modules.PedidosPromociones.Entities.PedidoEmpresa>()
+            .WithMany()
+            .HasForeignKey(e => e.PedidoEmpresaId)
+            .HasConstraintName("fk_envios_pedido_empresa_id")
+            .OnDelete(DeleteBehavior.NoAction);
     }
 }

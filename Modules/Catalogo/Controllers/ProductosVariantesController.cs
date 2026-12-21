@@ -19,7 +19,7 @@ public class ProductosVariantesController : ControllerBase
 
     [HttpGet]
     public async Task<ActionResult<IEnumerable<ProductoVarianteResponseDto>>> GetAll(
-        [FromQuery] int? productoId,
+        [FromQuery] long? productoId,
         [FromQuery] bool? activa,
         CancellationToken cancellationToken)
     {

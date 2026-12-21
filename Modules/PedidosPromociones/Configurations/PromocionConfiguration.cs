@@ -23,7 +23,6 @@ public class PromocionConfiguration : IEntityTypeConfiguration<Promocion>
             .HasColumnName("promocion_id")
             .ValueGeneratedOnAdd();
 
-        // TODO: Agregar FK hacia tiendas(tienda_id) ON DELETE CASCADE cuando se integre Módulo 2 (EmpresasTiendas)
         builder.Property(x => x.TiendaId)
             .HasColumnName("tienda_id");
 
@@ -78,5 +77,11 @@ public class PromocionConfiguration : IEntityTypeConfiguration<Promocion>
             .HasColumnName("activa")
             .IsRequired()
             .HasDefaultValue(true);
+
+        builder.HasOne(x => x.Tienda)
+            .WithMany(t => t.Promociones)
+            .HasForeignKey(x => x.TiendaId)
+            .HasConstraintName("fk_promociones_tienda_id")
+            .OnDelete(DeleteBehavior.Cascade);
     }
 }
