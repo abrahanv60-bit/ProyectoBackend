@@ -8,7 +8,7 @@ public class CrearMovimientoDto
     public long InventarioId { get; set; }
 
     [Required]
-    [RegularExpression("^(ENTRADA|SALIDA|RESERVA|LIBERACION|AJUSTE|DEVOLUCION)$",
+    [RegularExpression("^(ENTRADA|SALIDA|RESERVA|LIBERACION|DESPACHO|AJUSTE|DEVOLUCION)$",
         ErrorMessage = "Tipo de movimiento inválido.")]
     public string TipoMovimiento { get; set; } = string.Empty;
 

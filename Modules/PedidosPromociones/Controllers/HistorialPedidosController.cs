@@ -2,6 +2,7 @@ using Backend.Data;
 using Backend.Modules.PedidosPromociones.DTOs;
 using Backend.Modules.PedidosPromociones.Entities;
 using Backend.Modules.PedidosPromociones.Services;
+using Backend.Modules.UsuariosSeguridad.Services;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 
@@ -9,7 +10,7 @@ namespace Backend.Modules.PedidosPromociones.Controllers;
 
 [ApiController]
 [Route("api/[controller]")]
-[PedidosAuthorize]
+[AppAuthorize]
 public class HistorialPedidosController : ControllerBase
 {
     private readonly AppDbContext _context;
@@ -20,7 +21,7 @@ public class HistorialPedidosController : ControllerBase
     }
 
     [HttpGet("pedido/{pedidoId:long}")]
-    public async Task<ActionResult<IEnumerable<HistorialPedido>>> GetByPedido(
+    public async Task<ActionResult<IEnumerable<HistorialPedidoResponseDto>>> GetByPedido(
         long pedidoId,
         CancellationToken cancellationToken)
     {
@@ -37,13 +38,13 @@ public class HistorialPedidosController : ControllerBase
         if (pedidoInfo is null)
             return NotFound(new { mensaje = $"Pedido con ID {pedidoId} no encontrado." });
 
-        var currentUser = HttpContext.GetPedidosAuthUser()!;
-        var tieneAcceso = currentUser.EsAdmin
+        var currentUser = HttpContext.GetAuthUser()!;
+        var tieneAcceso = currentUser.EsAdminPlataforma
             || pedidoInfo.UsuarioId == currentUser.UsuarioId
             || pedidoInfo.TiendasIds.Any(tid => currentUser.TiendasIds.Contains(tid));
 
         if (!tieneAcceso)
-            return PedidosAuthHelper.ForbiddenResult("No tienes permiso para consultar el historial de este pedido.");
+            return AuthHelper.ForbiddenResult("No tienes permiso para consultar el historial de este pedido.");
 
         var historial = await _context.HistorialPedidos
             .AsNoTracking()
@@ -54,11 +55,11 @@ public class HistorialPedidosController : ControllerBase
             .ThenBy(h => h.HistorialId)
             .ToListAsync(cancellationToken);
 
-        return Ok(historial);
+        return Ok(historial.Select(PedidosPromocionesHelper.ToHistorialDto));
     }
 
     [HttpGet("subpedido/{pedidoEmpresaId:long}")]
-    public async Task<ActionResult<IEnumerable<HistorialPedido>>> GetBySubpedido(
+    public async Task<ActionResult<IEnumerable<HistorialPedidoResponseDto>>> GetBySubpedido(
         long pedidoEmpresaId,
         CancellationToken cancellationToken)
     {
@@ -71,12 +72,12 @@ public class HistorialPedidosController : ControllerBase
         if (subpedidoInfo is null)
             return NotFound(new { mensaje = $"Sub-pedido con ID {pedidoEmpresaId} no encontrado." });
 
-        var currentUser = HttpContext.GetPedidosAuthUser()!;
-        if (!currentUser.EsAdmin
+        var currentUser = HttpContext.GetAuthUser()!;
+        if (!currentUser.EsAdminPlataforma
             && subpedidoInfo.PedidoUsuarioId != currentUser.UsuarioId
             && !currentUser.TiendasIds.Contains(subpedidoInfo.TiendaId))
         {
-            return PedidosAuthHelper.ForbiddenResult("No tienes permiso para consultar el historial de este sub-pedido.");
+            return AuthHelper.ForbiddenResult("No tienes permiso para consultar el historial de este sub-pedido.");
         }
 
         var historial = await _context.HistorialPedidos
@@ -88,39 +89,45 @@ public class HistorialPedidosController : ControllerBase
             .ThenBy(h => h.HistorialId)
             .ToListAsync(cancellationToken);
 
-        return Ok(historial);
+        return Ok(historial.Select(PedidosPromocionesHelper.ToHistorialDto));
     }
 
     [HttpPost]
-    public async Task<ActionResult<HistorialPedido>> Create(
+    public async Task<ActionResult<HistorialPedidoResponseDto>> Create(
         [FromBody] RegistrarHistorialDto input,
         CancellationToken cancellationToken)
     {
-        var pedidoInfo = await _context.Pedidos
-            .AsNoTracking()
-            .Where(p => p.PedidoId == input.PedidoId)
-            .Select(p => new
-            {
-                p.UsuarioId,
-                TiendasIds = p.PedidosEmpresas.Select(pe => pe.TiendaId).ToList()
-            })
-            .FirstOrDefaultAsync(cancellationToken);
+        var pedidoExiste = await _context.Pedidos
+            .AnyAsync(p => p.PedidoId == input.PedidoId, cancellationToken);
 
-        if (pedidoInfo is null)
+        if (!pedidoExiste)
             return NotFound(new { mensaje = $"Pedido con ID {input.PedidoId} no encontrado." });
 
-        var currentUser = HttpContext.GetPedidosAuthUser()!;
-        var tieneAcceso = currentUser.EsAdmin
-            || pedidoInfo.UsuarioId == currentUser.UsuarioId
-            || pedidoInfo.TiendasIds.Any(tid => currentUser.TiendasIds.Contains(tid));
+        var currentUser = HttpContext.GetAuthUser()!;
 
-        if (!tieneAcceso)
-            return PedidosAuthHelper.ForbiddenResult("No tienes permiso para registrar historial en este pedido.");
+        if (!currentUser.EsAdminPlataforma)
+        {
+            if (!input.PedidoEmpresaId.HasValue)
+                return AuthHelper.ForbiddenResult("Solo un administrador de plataforma puede registrar historial global del pedido.");
 
-        if (input.UsuarioCambioId.HasValue && input.UsuarioCambioId.Value != currentUser.UsuarioId && !currentUser.EsAdmin)
-            return PedidosAuthHelper.ForbiddenResult("No puedes registrar historial a nombre de otro usuario.");
+            var subpedidoTiendaId = await _context.PedidosEmpresas
+                .AsNoTracking()
+                .Where(pe => pe.PedidoEmpresaId == input.PedidoEmpresaId.Value && pe.PedidoId == input.PedidoId)
+                .Select(pe => (long?)pe.TiendaId)
+                .FirstOrDefaultAsync(cancellationToken);
 
-        if (input.PedidoEmpresaId.HasValue)
+            if (!subpedidoTiendaId.HasValue)
+            {
+                return BadRequest(new
+                {
+                    mensaje = $"El sub-pedido {input.PedidoEmpresaId.Value} no existe o no pertenece al pedido {input.PedidoId}."
+                });
+            }
+
+            if (!currentUser.PuedeGestionarTienda(subpedidoTiendaId.Value))
+                return AuthHelper.ForbiddenResult("No tienes permiso para registrar historial en este sub-pedido.");
+        }
+        else if (input.PedidoEmpresaId.HasValue)
         {
             var subpedidoValido = await _context.PedidosEmpresas
                 .AnyAsync(pe => pe.PedidoEmpresaId == input.PedidoEmpresaId.Value
@@ -134,6 +141,9 @@ public class HistorialPedidosController : ControllerBase
                 });
             }
         }
+
+        if (input.UsuarioCambioId.HasValue && input.UsuarioCambioId.Value != currentUser.UsuarioId && !currentUser.EsAdminPlataforma)
+            return AuthHelper.ForbiddenResult("No puedes registrar historial a nombre de otro usuario.");
 
         if (input.EstadoAnteriorId.HasValue)
         {
@@ -175,6 +185,15 @@ public class HistorialPedidosController : ControllerBase
         _context.HistorialPedidos.Add(historial);
         await _context.SaveChangesAsync(cancellationToken);
 
-        return CreatedAtAction(nameof(GetByPedido), new { pedidoId = historial.PedidoId }, historial);
+        var creado = await _context.HistorialPedidos
+            .AsNoTracking()
+            .Include(h => h.EstadoAnterior)
+            .Include(h => h.EstadoNuevo)
+            .FirstAsync(h => h.HistorialId == historial.HistorialId, cancellationToken);
+
+        return CreatedAtAction(
+            nameof(GetByPedido),
+            new { pedidoId = historial.PedidoId },
+            PedidosPromocionesHelper.ToHistorialDto(creado));
     }
 }

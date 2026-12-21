@@ -3,11 +3,13 @@ using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 using Backend.Modules.Catalogo.DTOs;
 using Backend.Modules.Catalogo.Entities;
+using Backend.Modules.UsuariosSeguridad.Services;
 
 namespace Backend.Modules.Catalogo.Controllers;
 
 [ApiController]
 [Route("api/productos")]
+[AppAuthorize]
 public class ProductosController : ControllerBase
 {
     private readonly AppDbContext _context;
@@ -18,6 +20,7 @@ public class ProductosController : ControllerBase
     }
 
     [HttpGet]
+    [AppAllowAnonymous]
     public async Task<ActionResult<IEnumerable<ProductoResponseDto>>> GetAll(
         [FromQuery] long? tiendaId,
         [FromQuery] int? marcaId,
@@ -64,10 +67,15 @@ public class ProductosController : ControllerBase
             .Take(pageSize)
             .ToListAsync(cancellationToken);
 
-        return Ok(productos.Select(ToDto));
+        var stockPorVariante = await ObtenerStockPorVarianteAsync(
+            productos.SelectMany(p => p.Variantes).Select(v => v.VarianteId),
+            cancellationToken);
+
+        return Ok(productos.Select(p => ToDto(p, stockPorVariante)));
     }
 
     [HttpGet("{id:long}")]
+    [AppAllowAnonymous]
     public async Task<ActionResult<ProductoResponseDto>> GetById(
         long id,
         CancellationToken cancellationToken)
@@ -79,7 +87,11 @@ public class ProductosController : ControllerBase
         if (producto is null)
             return NotFound(new { mensaje = $"Producto con ID {id} no encontrado." });
 
-        return Ok(ToDto(producto));
+        var stockPorVariante = await ObtenerStockPorVarianteAsync(
+            producto.Variantes.Select(v => v.VarianteId),
+            cancellationToken);
+
+        return Ok(ToDto(producto, stockPorVariante));
     }
 
     [HttpPost]
@@ -92,6 +104,10 @@ public class ProductosController : ControllerBase
 
         if (!tiendaExiste)
             return NotFound(new { mensaje = $"Tienda con ID {input.TiendaId} no encontrada." });
+
+        var currentUser = HttpContext.GetAuthUser()!;
+        if (!currentUser.PuedeGestionarTienda(input.TiendaId))
+            return AuthHelper.ForbiddenResult("No tienes permiso para crear productos en esta tienda.");
 
         if (input.MarcaId.HasValue)
         {
@@ -134,7 +150,10 @@ public class ProductosController : ControllerBase
             .AsNoTracking()
             .FirstAsync(p => p.ProductoId == producto.ProductoId, cancellationToken);
 
-        return CreatedAtAction(nameof(GetById), new { id = producto.ProductoId }, ToDto(creado));
+        return CreatedAtAction(
+            nameof(GetById),
+            new { id = producto.ProductoId },
+            ToDto(creado, new Dictionary<long, int>()));
     }
 
     [HttpPut("{id:long}")]
@@ -148,6 +167,9 @@ public class ProductosController : ControllerBase
 
         if (producto is null)
             return NotFound(new { mensaje = $"Producto con ID {id} no encontrado." });
+
+        if (!HttpContext.GetAuthUser()!.PuedeGestionarTienda(producto.TiendaId))
+            return AuthHelper.ForbiddenResult("No tienes permiso para modificar productos de otra tienda.");
 
         if (input.MarcaId.HasValue)
         {
@@ -187,7 +209,11 @@ public class ProductosController : ControllerBase
             .AsNoTracking()
             .FirstAsync(p => p.ProductoId == id, cancellationToken);
 
-        return Ok(ToDto(actualizado));
+        var stockPorVariante = await ObtenerStockPorVarianteAsync(
+            actualizado.Variantes.Select(v => v.VarianteId),
+            cancellationToken);
+
+        return Ok(ToDto(actualizado, stockPorVariante));
     }
 
     [HttpDelete("{id:long}")]
@@ -198,6 +224,9 @@ public class ProductosController : ControllerBase
 
         if (producto is null)
             return NotFound(new { mensaje = $"Producto con ID {id} no encontrado." });
+
+        if (!HttpContext.GetAuthUser()!.PuedeGestionarTienda(producto.TiendaId))
+            return AuthHelper.ForbiddenResult("No tienes permiso para eliminar productos de otra tienda.");
 
         _context.Productos.Remove(producto);
 
@@ -217,6 +246,7 @@ public class ProductosController : ControllerBase
     }
 
     [HttpGet("{id:long}/categorias")]
+    [AppAllowAnonymous]
     public async Task<ActionResult<IEnumerable<ProductoCategoriaResponseDto>>> GetCategorias(
         long id,
         CancellationToken cancellationToken)
@@ -250,11 +280,12 @@ public class ProductosController : ControllerBase
         [FromBody] ProductoCategoriaAsignarDto input,
         CancellationToken cancellationToken)
     {
-        var productoExiste = await _context.Productos
-            .AnyAsync(p => p.ProductoId == id, cancellationToken);
-
-        if (!productoExiste)
+        var productoTiendaId = await ObtenerTiendaDeProductoAsync(id, cancellationToken);
+        if (!productoTiendaId.HasValue)
             return NotFound(new { mensaje = $"Producto con ID {id} no encontrado." });
+
+        if (!HttpContext.GetAuthUser()!.PuedeGestionarTienda(productoTiendaId.Value))
+            return AuthHelper.ForbiddenResult("No tienes permiso para gestionar categorías de productos de otra tienda.");
 
         var categoria = await _context.Categorias
             .AsNoTracking()
@@ -300,6 +331,13 @@ public class ProductosController : ControllerBase
         [FromBody] ProductoCategoriaUpdateDto input,
         CancellationToken cancellationToken)
     {
+        var productoTiendaId = await ObtenerTiendaDeProductoAsync(id, cancellationToken);
+        if (!productoTiendaId.HasValue)
+            return NotFound(new { mensaje = $"Producto con ID {id} no encontrado." });
+
+        if (!HttpContext.GetAuthUser()!.PuedeGestionarTienda(productoTiendaId.Value))
+            return AuthHelper.ForbiddenResult("No tienes permiso para gestionar categorías de productos de otra tienda.");
+
         var asignacion = await _context.ProductosCategorias
             .Include(pc => pc.Categoria)
             .FirstOrDefaultAsync(
@@ -329,6 +367,13 @@ public class ProductosController : ControllerBase
         int categoriaId,
         CancellationToken cancellationToken)
     {
+        var productoTiendaId = await ObtenerTiendaDeProductoAsync(id, cancellationToken);
+        if (!productoTiendaId.HasValue)
+            return NotFound(new { mensaje = $"Producto con ID {id} no encontrado." });
+
+        if (!HttpContext.GetAuthUser()!.PuedeGestionarTienda(productoTiendaId.Value))
+            return AuthHelper.ForbiddenResult("No tienes permiso para gestionar categorías de productos de otra tienda.");
+
         var asignacion = await _context.ProductosCategorias
             .FirstOrDefaultAsync(
                 pc => pc.ProductoId == id && pc.CategoriaId == categoriaId,
@@ -350,6 +395,7 @@ public class ProductosController : ControllerBase
 
 
     [HttpGet("{id:long}/imagenes")]
+    [AppAllowAnonymous]
     public async Task<ActionResult<IEnumerable<ProductoImagenResponseDto>>> GetImagenes(
         long id,
         CancellationToken cancellationToken)
@@ -376,11 +422,12 @@ public class ProductosController : ControllerBase
         [FromBody] ProductoImagenCreateDto input,
         CancellationToken cancellationToken)
     {
-        var productoExiste = await _context.Productos
-            .AnyAsync(p => p.ProductoId == id, cancellationToken);
-
-        if (!productoExiste)
+        var productoTiendaId = await ObtenerTiendaDeProductoAsync(id, cancellationToken);
+        if (!productoTiendaId.HasValue)
             return NotFound(new { mensaje = $"Producto con ID {id} no encontrado." });
+
+        if (!HttpContext.GetAuthUser()!.PuedeGestionarTienda(productoTiendaId.Value))
+            return AuthHelper.ForbiddenResult("No tienes permiso para gestionar imágenes de productos de otra tienda.");
 
         var errorVariante = await ValidarVarianteAsync(id, input.VarianteId, cancellationToken);
         if (errorVariante is not null)
@@ -412,6 +459,13 @@ public class ProductosController : ControllerBase
         [FromBody] ProductoImagenUpdateDto input,
         CancellationToken cancellationToken)
     {
+        var productoTiendaId = await ObtenerTiendaDeProductoAsync(id, cancellationToken);
+        if (!productoTiendaId.HasValue)
+            return NotFound(new { mensaje = $"Producto con ID {id} no encontrado." });
+
+        if (!HttpContext.GetAuthUser()!.PuedeGestionarTienda(productoTiendaId.Value))
+            return AuthHelper.ForbiddenResult("No tienes permiso para gestionar imágenes de productos de otra tienda.");
+
         var imagen = await _context.ProductosImagenes
             .FirstOrDefaultAsync(i => i.ImagenId == imagenId && i.ProductoId == id, cancellationToken);
 
@@ -442,6 +496,13 @@ public class ProductosController : ControllerBase
         long imagenId,
         CancellationToken cancellationToken)
     {
+        var productoTiendaId = await ObtenerTiendaDeProductoAsync(id, cancellationToken);
+        if (!productoTiendaId.HasValue)
+            return NotFound(new { mensaje = $"Producto con ID {id} no encontrado." });
+
+        if (!HttpContext.GetAuthUser()!.PuedeGestionarTienda(productoTiendaId.Value))
+            return AuthHelper.ForbiddenResult("No tienes permiso para gestionar imágenes de productos de otra tienda.");
+
         var imagen = await _context.ProductosImagenes
             .FirstOrDefaultAsync(i => i.ImagenId == imagenId && i.ProductoId == id, cancellationToken);
 
@@ -454,13 +515,40 @@ public class ProductosController : ControllerBase
         return NoContent();
     }
 
+    private Task<long?> ObtenerTiendaDeProductoAsync(long productoId, CancellationToken cancellationToken) =>
+        _context.Productos
+            .AsNoTracking()
+            .Where(p => p.ProductoId == productoId)
+            .Select(p => (long?)p.TiendaId)
+            .FirstOrDefaultAsync(cancellationToken);
+
     private IQueryable<Productos> ConsultaCompleta() =>
         _context.Productos
+            .Include(p => p.Tienda)
             .Include(p => p.Marca)
             .Include(p => p.ProductosCategorias)
                 .ThenInclude(pc => pc.Categoria)
             .Include(p => p.ProductosImagenes)
+            .Include(p => p.Variantes)
+                .ThenInclude(v => v.VariantesAtributos)
+                    .ThenInclude(va => va.Atributo)
             .AsSplitQuery();
+
+    private async Task<Dictionary<long, int>> ObtenerStockPorVarianteAsync(
+        IEnumerable<long> varianteIds,
+        CancellationToken cancellationToken)
+    {
+        var ids = varianteIds.Distinct().ToList();
+        if (ids.Count == 0)
+            return [];
+
+        return await _context.Inventarios
+            .AsNoTracking()
+            .Where(i => ids.Contains(i.VarianteId) && i.Almacen.Activo)
+            .GroupBy(i => i.VarianteId)
+            .Select(g => new { VarianteId = g.Key, Stock = g.Sum(i => i.StockDisponible) })
+            .ToDictionaryAsync(x => x.VarianteId, x => x.Stock, cancellationToken);
+    }
 
     private async Task QuitarCategoriaPrincipalAsync(
         long productoId,
@@ -514,30 +602,87 @@ public class ProductosController : ControllerBase
         return null;
     }
 
-    private static ProductoResponseDto ToDto(Productos p) => new()
+    private static ProductoResponseDto ToDto(
+        Productos p,
+        IReadOnlyDictionary<long, int> stockPorVariante)
     {
-        ProductoId = p.ProductoId,
-        TiendaId = p.TiendaId,
-        MarcaId = p.MarcaId,
-        MarcaNombre = p.Marca?.Nombre,
-        Nombre = p.Nombre,
-        Slug = p.Slug,
-        DescripcionCorta = p.DescripcionCorta,
-        DescripcionLarga = p.DescripcionLarga,
-        TipoProducto = p.TipoProducto,
-        Estado = p.Estado,
-        CreadoEn = p.CreadoEn,
-        Categorias = p.ProductosCategorias
-            .OrderByDescending(pc => pc.EsPrincipal)
-            .ThenBy(pc => pc.Categoria.Nombre)
-            .Select(pc => ToCategoriaDto(pc, pc.Categoria.Nombre))
-            .ToList(),
-        Imagenes = p.ProductosImagenes
+        var imagenesOrdenadas = p.ProductosImagenes
             .OrderBy(i => i.Orden)
             .ThenBy(i => i.ImagenId)
-            .Select(ToImagenDto)
-            .ToList()
-    };
+            .ToList();
+
+        var portadaUrl = (imagenesOrdenadas.FirstOrDefault(i => i.EsPortada)
+            ?? imagenesOrdenadas.FirstOrDefault())?.Url;
+
+        var variantesActivas = p.Variantes
+            .Where(v => v.Activa)
+            .OrderByDescending(v => v.EsDefault)
+            .ThenBy(v => v.Precio)
+            .ThenBy(v => v.VarianteId)
+            .ToList();
+
+        var varianteDefault = variantesActivas.FirstOrDefault(v => v.EsDefault)
+            ?? variantesActivas.FirstOrDefault();
+
+        var variantesDto = variantesActivas
+            .Select(v => new ProductoVarianteResponseDto
+            {
+                VarianteId = v.VarianteId,
+                ProductoId = v.ProductoId,
+                Sku = v.Sku,
+                CodigoBarras = v.CodigoBarras,
+                Precio = v.Precio,
+                PrecioComparacion = v.PrecioComparacion,
+                PesoKg = v.PesoKg,
+                EsDefault = v.EsDefault,
+                Activa = v.Activa,
+                StockDisponible = stockPorVariante.GetValueOrDefault(v.VarianteId, 0),
+                Atributos = v.VariantesAtributos
+                    .OrderBy(va => va.Atributo.Nombre)
+                    .Select(va => new VarianteAtributoResponseDto
+                    {
+                        VarianteId = va.VarianteId,
+                        AtributoId = va.AtributoId,
+                        Valor = va.Valor,
+                        AtributoNombre = va.Atributo.Nombre,
+                        TipoDato = va.Atributo.TipoDato,
+                        UnidadMedida = va.Atributo.UnidadMedida
+                    })
+                    .ToList()
+            })
+            .ToList();
+
+        return new ProductoResponseDto
+        {
+            ProductoId = p.ProductoId,
+            TiendaId = p.TiendaId,
+            TiendaNombre = p.Tienda?.NombreTienda,
+            TiendaSlug = p.Tienda?.Slug,
+            MarcaId = p.MarcaId,
+            MarcaNombre = p.Marca?.Nombre,
+            Nombre = p.Nombre,
+            Slug = p.Slug,
+            DescripcionCorta = p.DescripcionCorta,
+            DescripcionLarga = p.DescripcionLarga,
+            TipoProducto = p.TipoProducto,
+            Estado = p.Estado,
+            ImagenPortadaUrl = portadaUrl,
+            PrecioDesde = variantesActivas.Count > 0 ? variantesActivas.Min(v => v.Precio) : null,
+            PrecioHasta = variantesActivas.Count > 0 ? variantesActivas.Max(v => v.Precio) : null,
+            VarianteDefaultId = varianteDefault?.VarianteId,
+            StockTotalDisponible = variantesDto.Sum(v => v.StockDisponible),
+            CreadoEn = p.CreadoEn,
+            Categorias = p.ProductosCategorias
+                .OrderByDescending(pc => pc.EsPrincipal)
+                .ThenBy(pc => pc.Categoria.Nombre)
+                .Select(pc => ToCategoriaDto(pc, pc.Categoria.Nombre))
+                .ToList(),
+            Imagenes = imagenesOrdenadas
+                .Select(ToImagenDto)
+                .ToList(),
+            Variantes = variantesDto
+        };
+    }
 
     private static ProductoCategoriaResponseDto ToCategoriaDto(ProductosCategorias pc, string categoriaNombre) => new()
     {

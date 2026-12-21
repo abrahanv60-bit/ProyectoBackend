@@ -12,7 +12,7 @@ public class MovimientoInventarioConfiguration : IEntityTypeConfiguration<Movimi
         {
             t.HasCheckConstraint(
                 "ck_movimientos_inventario_tipo_movimiento",
-                "tipo_movimiento IN ('ENTRADA', 'SALIDA', 'RESERVA', 'LIBERACION', 'AJUSTE', 'DEVOLUCION')");
+                "tipo_movimiento IN ('ENTRADA', 'SALIDA', 'RESERVA', 'LIBERACION', 'DESPACHO', 'AJUSTE', 'DEVOLUCION')");
             t.HasCheckConstraint("ck_movimientos_inventario_cantidad", "cantidad <> 0");
         });
 

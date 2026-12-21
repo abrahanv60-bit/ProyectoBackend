@@ -3,11 +3,13 @@ using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 using Backend.Modules.Catalogo.DTOs;
 using Backend.Modules.Catalogo.Entities;
+using Backend.Modules.UsuariosSeguridad.Services;
 
 namespace Backend.Modules.Catalogo.Controllers;
 
 [ApiController]
 [Route("api/categorias")]
+[AppAuthorize(SoloAdminPlataforma = true)]
 public class CategoriasController : ControllerBase
 {
     private readonly AppDbContext _context;
@@ -18,6 +20,7 @@ public class CategoriasController : ControllerBase
     }
 
     [HttpGet]
+    [AppAllowAnonymous]
     public async Task<ActionResult<IEnumerable<CategoriaResponseDto>>> GetAll(
         [FromQuery] bool? activa,
         [FromQuery] int? padreId,
@@ -45,6 +48,7 @@ public class CategoriasController : ControllerBase
     }
 
     [HttpGet("arbol")]
+    [AppAllowAnonymous]
     public async Task<ActionResult<IEnumerable<CategoriaArbolDto>>> GetArbol(
         [FromQuery] bool soloActivas,
         CancellationToken cancellationToken)
@@ -82,6 +86,7 @@ public class CategoriasController : ControllerBase
     }
 
     [HttpGet("{id:int}")]
+    [AppAllowAnonymous]
     public async Task<ActionResult<CategoriaResponseDto>> GetById(
         int id,
         CancellationToken cancellationToken)

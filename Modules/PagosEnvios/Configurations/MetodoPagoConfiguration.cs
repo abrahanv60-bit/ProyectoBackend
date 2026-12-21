@@ -38,6 +38,7 @@ public class MetodoPagoConfiguration : IEntityTypeConfiguration<MetodoPago>
         builder.Property(mp => mp.Activo)
             .HasColumnName("activo")
             .HasDefaultValue(true)
+            .HasSentinel(true)
             .IsRequired();
     }
 }

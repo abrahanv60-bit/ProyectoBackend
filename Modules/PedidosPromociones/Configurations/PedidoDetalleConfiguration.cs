@@ -82,13 +82,13 @@ public class PedidoDetalleConfiguration : IEntityTypeConfiguration<PedidoDetalle
             .HasConstraintName("fk_pedidos_detalles_pedido_empresa_id")
             .OnDelete(DeleteBehavior.Cascade);
 
-        builder.HasOne<ProductoVariante>()
+        builder.HasOne(x => x.Variante)
             .WithMany()
             .HasForeignKey(x => x.VarianteId)
             .HasConstraintName("fk_pedidos_detalles_variante_id")
             .OnDelete(DeleteBehavior.Restrict);
 
-        builder.HasOne<Almacen>()
+        builder.HasOne(x => x.Almacen)
             .WithMany()
             .HasForeignKey(x => x.AlmacenId)
             .HasConstraintName("fk_pedidos_detalles_almacen_id")

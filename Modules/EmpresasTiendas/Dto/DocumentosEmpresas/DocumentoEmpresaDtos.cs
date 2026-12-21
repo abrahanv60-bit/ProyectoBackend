@@ -19,11 +19,6 @@ public class DocumentoEmpresaRevisionDto
     public string EstadoRevision { get; set; } = string.Empty;
 
     public string? Observaciones { get; set; }
-
-    // Temporal: cuando esté JWT/Identity, esto se saca del usuario autenticado,
-    // no del body. Por ahora lo recibimos explícito para poder probar el endpoint.
-    [Required]
-    public long RevisadoPor { get; set; }
 }
 
 public class DocumentoEmpresaResponseDto

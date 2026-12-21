@@ -28,3 +28,10 @@ public record InventarioResponseDto(
     int StockReservado,
     int StockMinimo,
     DateTime ActualizadoEn);
+
+public record DisponibilidadVarianteResponseDto(
+    long VarianteId,
+    long ProductoId,
+    string Sku,
+    bool Disponible,
+    int StockDisponible);

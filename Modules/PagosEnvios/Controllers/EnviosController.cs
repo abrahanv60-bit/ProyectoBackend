@@ -1,7 +1,8 @@
-
 using Backend.Data;
 using Backend.Modules.PagosEnvios.DTOs;
 using Backend.Modules.PagosEnvios.Entities;
+using Backend.Modules.PedidosPromociones.Services;
+using Backend.Modules.UsuariosSeguridad.Services;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 
@@ -9,21 +10,46 @@ namespace Backend.Modules.PagosEnvios.Controllers;
 
 [ApiController]
 [Route("api/[controller]")]
+[AppAuthorize]
 public class EnviosController : ControllerBase
 {
-    private readonly AppDbContext _context;
+    private static readonly string[] EstadosEnvioPermitidos =
+    [
+        "PENDIENTE",
+        "ETIQUETA_CREADA",
+        "EN_TRANSITO",
+        "ENTREGADO",
+        "DEVUELTO"
+    ];
 
-    public EnviosController(AppDbContext context)
+    private readonly AppDbContext _context;
+    private readonly OrderWorkflowService _workflowService;
+
+    public EnviosController(AppDbContext context, OrderWorkflowService workflowService)
     {
         _context = context;
+        _workflowService = workflowService;
     }
 
     [HttpGet]
+    [AppAuthorize(RequiereVendedorOAdmin = true)]
     public async Task<ActionResult<IEnumerable<EnvioResponseDto>>> GetAll(
         CancellationToken cancellationToken)
     {
-        var envios = await _context.Envios
-            .AsNoTracking()
+        var currentUser = HttpContext.GetAuthUser()!;
+        var query = _context.Envios.AsNoTracking();
+
+        if (!currentUser.EsAdminPlataforma)
+        {
+            var pedidosEmpresaPermitidos = _context.PedidosEmpresas
+                .AsNoTracking()
+                .Where(pe => currentUser.TiendasIds.Contains(pe.TiendaId))
+                .Select(pe => pe.PedidoEmpresaId);
+
+            query = query.Where(e => pedidosEmpresaPermitidos.Contains(e.PedidoEmpresaId));
+        }
+
+        var envios = await query
             .Select(e => ToResponse(e))
             .ToListAsync(cancellationToken);
 
@@ -42,6 +68,10 @@ public class EnviosController : ControllerBase
         if (envio is null)
             return NotFound(new { mensaje = "Envío no encontrado." });
 
+        var currentUser = HttpContext.GetAuthUser()!;
+        if (!await TieneAccesoLecturaSubpedidoAsync(envio.PedidoEmpresaId, currentUser, cancellationToken))
+            return AuthHelper.ForbiddenResult("No tienes permiso para consultar este envío.");
+
         return Ok(ToResponse(envio));
     }
 
@@ -50,13 +80,22 @@ public class EnviosController : ControllerBase
         long pedidoEmpresaId,
         CancellationToken cancellationToken)
     {
-        var existe = await _context.PedidosEmpresas
-            .AnyAsync(
-                p => p.PedidoEmpresaId == pedidoEmpresaId,
-                cancellationToken);
+        var subpedidoInfo = await _context.PedidosEmpresas
+            .AsNoTracking()
+            .Where(pe => pe.PedidoEmpresaId == pedidoEmpresaId)
+            .Select(pe => new { pe.TiendaId, PedidoUsuarioId = pe.Pedido.UsuarioId })
+            .FirstOrDefaultAsync(cancellationToken);
 
-        if (!existe)
+        if (subpedidoInfo is null)
             return NotFound(new { mensaje = "El pedido de empresa no existe." });
+
+        var currentUser = HttpContext.GetAuthUser()!;
+        if (!currentUser.EsAdminPlataforma
+            && subpedidoInfo.PedidoUsuarioId != currentUser.UsuarioId
+            && !currentUser.TiendasIds.Contains(subpedidoInfo.TiendaId))
+        {
+            return AuthHelper.ForbiddenResult("No tienes permiso para consultar los envíos de este sub-pedido.");
+        }
 
         var envios = await _context.Envios
             .AsNoTracking()
@@ -72,29 +111,61 @@ public class EnviosController : ControllerBase
         [FromBody] EnvioCreateDto input,
         CancellationToken cancellationToken)
     {
-        var pedidoExiste = await _context.PedidosEmpresas
-            .AnyAsync(
-                p => p.PedidoEmpresaId == input.PedidoEmpresaId,
-                cancellationToken);
+        var subpedidoInfo = await _context.PedidosEmpresas
+            .AsNoTracking()
+            .Where(pe => pe.PedidoEmpresaId == input.PedidoEmpresaId)
+            .Select(pe => new
+            {
+                pe.TiendaId,
+                EmpresaId = pe.Tienda.EmpresaId,
+                EstadoCodigo = pe.Estado.Codigo,
+                AlmacenesDetalles = pe.Detalles
+                    .Where(d => d.AlmacenId.HasValue)
+                    .Select(d => d.AlmacenId!.Value)
+                    .Distinct()
+                    .ToList()
+            })
+            .FirstOrDefaultAsync(cancellationToken);
 
-        if (!pedidoExiste)
+        if (subpedidoInfo is null)
             return NotFound(new { mensaje = "El pedido de empresa no existe." });
 
-        if (input.AlmacenOrigenId.HasValue)
-        {
-            var almacenExiste = await _context.Almacenes
-                .AnyAsync(
-                    a => a.AlmacenId == input.AlmacenOrigenId.Value,
-                    cancellationToken);
+        var currentUser = HttpContext.GetAuthUser()!;
+        if (!currentUser.PuedeGestionarTienda(subpedidoInfo.TiendaId))
+            return AuthHelper.ForbiddenResult("Solo la tienda vendedora o un administrador de plataforma pueden registrar envíos para este sub-pedido.");
 
-            if (!almacenExiste)
+        if (OrderWorkflowService.EsEstadoCancelado(subpedidoInfo.EstadoCodigo))
+            return Conflict(new { mensaje = "No se puede registrar un envío para un sub-pedido cancelado." });
+
+        var almacenOrigenId = input.AlmacenOrigenId;
+        if (almacenOrigenId.HasValue)
+        {
+            var almacen = await _context.Almacenes
+                .AsNoTracking()
+                .Where(a => a.AlmacenId == almacenOrigenId.Value)
+                .Select(a => new { a.AlmacenId, a.EmpresaId })
+                .FirstOrDefaultAsync(cancellationToken);
+
+            if (almacen is null)
                 return NotFound(new { mensaje = "El almacén de origen no existe." });
+
+            if (almacen.EmpresaId != subpedidoInfo.EmpresaId)
+            {
+                return BadRequest(new
+                {
+                    mensaje = "El almacén de origen no pertenece a la empresa del sub-pedido."
+                });
+            }
+        }
+        else if (subpedidoInfo.AlmacenesDetalles.Count == 1)
+        {
+            almacenOrigenId = subpedidoInfo.AlmacenesDetalles[0];
         }
 
         var envio = new Envio
         {
             PedidoEmpresaId = input.PedidoEmpresaId,
-            AlmacenOrigenId = input.AlmacenOrigenId,
+            AlmacenOrigenId = almacenOrigenId,
             Transportadora = input.Transportadora.Trim(),
             NumeroGuia = input.NumeroGuia?.Trim(),
             UrlRastreo = input.UrlRastreo?.Trim(),
@@ -124,18 +195,19 @@ public class EnviosController : ControllerBase
         if (envio is null)
             return NotFound(new { mensaje = "Envío no encontrado." });
 
-        var estadosPermitidos = new[]
-        {
-            "PENDIENTE",
-            "ETIQUETA_CREADA",
-            "EN_TRANSITO",
-            "ENTREGADO",
-            "DEVUELTO"
-        };
+        var subpedidoTiendaId = await _context.PedidosEmpresas
+            .AsNoTracking()
+            .Where(pe => pe.PedidoEmpresaId == envio.PedidoEmpresaId)
+            .Select(pe => (long?)pe.TiendaId)
+            .FirstOrDefaultAsync(cancellationToken);
+
+        var currentUser = HttpContext.GetAuthUser()!;
+        if (!subpedidoTiendaId.HasValue || !currentUser.PuedeGestionarTienda(subpedidoTiendaId.Value))
+            return AuthHelper.ForbiddenResult("Solo la tienda vendedora o un administrador de plataforma pueden modificar este envío.");
 
         var nuevoEstado = input.EstadoEnvio.Trim().ToUpperInvariant();
 
-        if (!estadosPermitidos.Contains(nuevoEstado))
+        if (!EstadosEnvioPermitidos.Contains(nuevoEstado))
             return BadRequest(new { mensaje = "El estado del envío no es válido." });
 
         if (input.FechaEntregaReal.HasValue &&
@@ -147,33 +219,69 @@ public class EnviosController : ControllerBase
             });
         }
 
+        await using var transaction = await _context.Database.BeginTransactionAsync(cancellationToken);
+
+        var estadoAnterior = envio.EstadoEnvio;
         envio.Transportadora = input.Transportadora.Trim();
         envio.NumeroGuia = input.NumeroGuia?.Trim();
         envio.UrlRastreo = input.UrlRastreo?.Trim();
         envio.CostoEnvio = input.CostoEnvio;
         envio.EstadoEnvio = nuevoEstado;
-        envio.FechaDespacho = input.FechaDespacho;
+        envio.FechaDespacho = input.FechaDespacho ?? envio.FechaDespacho;
         envio.FechaEstimadaEntrega = input.FechaEstimadaEntrega;
-        envio.FechaEntregaReal = input.FechaEntregaReal;
+        envio.FechaEntregaReal = input.FechaEntregaReal ?? envio.FechaEntregaReal;
+
+        var syncRes = await _workflowService.SincronizarTransicionEnvioEnTransaccionAsync(
+            envio,
+            estadoAnterior,
+            nuevoEstado,
+            currentUser.UsuarioId,
+            registrarSeguimientoAutomatico: true,
+            cancellationToken);
+
+        if (!syncRes.Exito)
+        {
+            await transaction.RollbackAsync(cancellationToken);
+            return StatusCode(syncRes.StatusCode, new { mensaje = syncRes.MensajeError });
+        }
 
         await _context.SaveChangesAsync(cancellationToken);
+        await transaction.CommitAsync(cancellationToken);
 
         return Ok(ToResponse(envio));
     }
 
-    private static EnvioResponseDto ToResponse(Envio e)
+    private async Task<bool> TieneAccesoLecturaSubpedidoAsync(
+        long pedidoEmpresaId,
+        AuthUser currentUser,
+        CancellationToken cancellationToken)
     {
-        return new EnvioResponseDto(
-            e.EnvioId,
-            e.PedidoEmpresaId,
-            e.AlmacenOrigenId,
-            e.Transportadora,
-            e.NumeroGuia,
-            e.UrlRastreo,
-            e.CostoEnvio,
-            e.EstadoEnvio,
-            e.FechaDespacho,
-            e.FechaEstimadaEntrega,
-            e.FechaEntregaReal);
+        if (currentUser.EsAdminPlataforma)
+            return true;
+
+        var info = await _context.PedidosEmpresas
+            .AsNoTracking()
+            .Where(pe => pe.PedidoEmpresaId == pedidoEmpresaId)
+            .Select(pe => new { pe.TiendaId, PedidoUsuarioId = pe.Pedido.UsuarioId })
+            .FirstOrDefaultAsync(cancellationToken);
+
+        if (info is null)
+            return false;
+
+        return info.PedidoUsuarioId == currentUser.UsuarioId
+            || currentUser.TiendasIds.Contains(info.TiendaId);
     }
+
+    private static EnvioResponseDto ToResponse(Envio e) => new(
+        e.EnvioId,
+        e.PedidoEmpresaId,
+        e.AlmacenOrigenId,
+        e.Transportadora,
+        e.NumeroGuia,
+        e.UrlRastreo,
+        e.CostoEnvio,
+        e.EstadoEnvio,
+        e.FechaDespacho,
+        e.FechaEstimadaEntrega,
+        e.FechaEntregaReal);
 }

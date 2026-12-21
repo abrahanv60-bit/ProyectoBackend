@@ -2,6 +2,7 @@
 using Backend.Data;
 using Backend.Modules.PagosEnvios.DTOs;
 using Backend.Modules.PagosEnvios.Entities;
+using Backend.Modules.UsuariosSeguridad.Services;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 
@@ -9,6 +10,7 @@ namespace Backend.Modules.PagosEnvios.Controllers;
 
 [ApiController]
 [Route("api/[controller]")]
+[AppAuthorize(SoloAdminPlataforma = true)]
 public class MetodosPagoController : ControllerBase
 {
     private readonly AppDbContext _context;
@@ -19,6 +21,7 @@ public class MetodosPagoController : ControllerBase
     }
 
     [HttpGet]
+    [AppAllowAnonymous]
     public async Task<ActionResult<IEnumerable<MetodoPagoResponseDto>>> GetAll(
         CancellationToken cancellationToken)
     {
@@ -36,6 +39,7 @@ public class MetodosPagoController : ControllerBase
     }
 
     [HttpGet("{id:int}")]
+    [AppAllowAnonymous]
     public async Task<ActionResult<MetodoPagoResponseDto>> GetById(
         short id,
         CancellationToken cancellationToken)

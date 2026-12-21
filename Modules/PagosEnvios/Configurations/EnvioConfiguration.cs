@@ -68,14 +68,14 @@ public class EnvioConfiguration : IEntityTypeConfiguration<Envio>
             .HasColumnName("fecha_entrega_real");
 
 
-        builder.HasOne<Backend.Modules.EmpresasTiendas.Entities.Almacen>()
+        builder.HasOne(e => e.AlmacenOrigen)
             .WithMany()
             .HasForeignKey(e => e.AlmacenOrigenId)
             .HasConstraintName("fk_envios_almacen_origen_id")
-            .OnDelete(DeleteBehavior.NoAction);
+            .OnDelete(DeleteBehavior.SetNull);
 
-        builder.HasOne<Backend.Modules.PedidosPromociones.Entities.PedidoEmpresa>()
-            .WithMany()
+        builder.HasOne(e => e.PedidoEmpresa)
+            .WithMany(pe => pe.Envios)
             .HasForeignKey(e => e.PedidoEmpresaId)
             .HasConstraintName("fk_envios_pedido_empresa_id")
             .OnDelete(DeleteBehavior.NoAction);

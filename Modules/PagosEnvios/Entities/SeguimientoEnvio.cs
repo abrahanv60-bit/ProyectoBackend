@@ -8,4 +8,6 @@ public class SeguimientoEnvio
     public string? Ubicacion { get; set; }
     public string Descripcion { get; set; } = string.Empty;
     public DateTime FechaEvento { get; set; }
+
+    public Envio Envio { get; set; } = null!;
 }

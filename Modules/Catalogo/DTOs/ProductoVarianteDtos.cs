@@ -4,7 +4,7 @@ namespace Backend.Modules.Catalogo.DTOs;
 
 public class ProductoVarianteCreateDto
 {
-    [Range(1, int.MaxValue, ErrorMessage = "producto_id debe ser mayor que cero.")]
+    [Range(1, long.MaxValue, ErrorMessage = "producto_id debe ser mayor que cero.")]
     public long ProductoId { get; set; }
 
     [Required, MaxLength(60)]
@@ -58,5 +58,6 @@ public class ProductoVarianteResponseDto
     public decimal? PesoKg { get; set; }
     public bool EsDefault { get; set; }
     public bool Activa { get; set; }
+    public int StockDisponible { get; set; }
     public List<VarianteAtributoResponseDto> Atributos { get; set; } = [];
 }

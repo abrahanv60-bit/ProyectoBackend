@@ -66,6 +66,6 @@ public class DocumentoEmpresaConfiguration : IEntityTypeConfiguration<DocumentoE
             .WithMany()
             .HasForeignKey(d => d.RevisadoPor)
             .HasConstraintName("fk_documentos_empresas_revisado_por")
-            .OnDelete(DeleteBehavior.NoAction);
+            .OnDelete(DeleteBehavior.SetNull);
     }
 }

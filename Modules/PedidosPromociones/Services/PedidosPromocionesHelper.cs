@@ -99,7 +99,6 @@ internal static class PedidosPromocionesHelper
         var baseConEnvio = Math.Max(0.00m, subpedido.Subtotal - subpedido.Descuento) + subpedido.CostoEnvio;
         subpedido.TotalSubpedido = Math.Round(baseConEnvio + subpedido.Impuestos, 2, MidpointRounding.AwayFromZero);
 
-        // Comisión aplicada sobre la base neta de productos (subtotal - descuento)
         var baseComision = Math.Max(0.00m, subpedido.Subtotal - subpedido.Descuento);
         subpedido.MontoComision = Math.Round(baseComision * (subpedido.PorcentajeComisionAplicado / 100m), 2, MidpointRounding.AwayFromZero);
         subpedido.MontoNetoEmpresa = Math.Round(subpedido.TotalSubpedido - subpedido.MontoComision, 2, MidpointRounding.AwayFromZero);
@@ -123,4 +122,126 @@ internal static class PedidosPromocionesHelper
 
         return filasAfectadas == 1;
     }
+
+    public static EstadoPedidoResponseDto ToEstadoDto(EstadoPedido e) => new()
+    {
+        EstadoId = e.EstadoId,
+        Codigo = e.Codigo,
+        Nombre = e.Nombre,
+        Ambito = e.Ambito,
+        OrdenSecuencia = e.OrdenSecuencia
+    };
+
+    public static PromocionResponseDto ToPromocionDto(Promocion p, DateTime ahoraUtc) => new()
+    {
+        PromocionId = p.PromocionId,
+        TiendaId = p.TiendaId,
+        TiendaNombre = p.Tienda?.NombreTienda,
+        Nombre = p.Nombre,
+        CodigoCupon = p.CodigoCupon,
+        TipoDescuento = p.TipoDescuento,
+        ValorDescuento = p.ValorDescuento,
+        MontoMinimoCompra = p.MontoMinimoCompra,
+        FechaInicio = p.FechaInicio,
+        FechaFin = p.FechaFin,
+        UsosMaximos = p.UsosMaximos,
+        UsosActuales = p.UsosActuales,
+        Activa = p.Activa,
+        Vigente = p.Activa
+            && p.FechaInicio <= ahoraUtc
+            && p.FechaFin >= ahoraUtc
+            && (!p.UsosMaximos.HasValue || p.UsosActuales < p.UsosMaximos.Value)
+    };
+
+    public static PedidoDetalleResponseDto ToDetalleDto(PedidoDetalle d) => new()
+    {
+        PedidoDetalleId = d.PedidoDetalleId,
+        PedidoEmpresaId = d.PedidoEmpresaId,
+        VarianteId = d.VarianteId,
+        AlmacenId = d.AlmacenId,
+        NombreProducto = d.NombreProducto,
+        Sku = d.Sku,
+        Cantidad = d.Cantidad,
+        PrecioUnitario = d.PrecioUnitario,
+        DescuentoLinea = d.DescuentoLinea,
+        ImpuestoLinea = d.ImpuestoLinea,
+        SubtotalLinea = d.SubtotalLinea
+    };
+
+    public static HistorialPedidoResponseDto ToHistorialDto(HistorialPedido h) => new()
+    {
+        HistorialId = h.HistorialId,
+        PedidoId = h.PedidoId,
+        PedidoEmpresaId = h.PedidoEmpresaId,
+        EstadoAnteriorId = h.EstadoAnteriorId,
+        EstadoAnteriorCodigo = h.EstadoAnterior?.Codigo,
+        EstadoAnteriorNombre = h.EstadoAnterior?.Nombre,
+        EstadoNuevoId = h.EstadoNuevoId,
+        EstadoNuevoCodigo = h.EstadoNuevo?.Codigo ?? string.Empty,
+        EstadoNuevoNombre = h.EstadoNuevo?.Nombre ?? string.Empty,
+        UsuarioCambioId = h.UsuarioCambioId,
+        Comentario = h.Comentario,
+        FechaCambio = h.FechaCambio
+    };
+
+    public static PedidoEmpresaResponseDto ToSubpedidoDto(PedidoEmpresa pe) => new()
+    {
+        PedidoEmpresaId = pe.PedidoEmpresaId,
+        PedidoId = pe.PedidoId,
+        TiendaId = pe.TiendaId,
+        TiendaNombre = pe.Tienda?.NombreTienda,
+        TiendaSlug = pe.Tienda?.Slug,
+        EstadoId = pe.EstadoId,
+        EstadoCodigo = pe.Estado?.Codigo ?? string.Empty,
+        EstadoNombre = pe.Estado?.Nombre ?? string.Empty,
+        PromocionTiendaId = pe.PromocionTiendaId,
+        PromocionTiendaCodigo = pe.PromocionTienda?.CodigoCupon,
+        Subtotal = pe.Subtotal,
+        Descuento = pe.Descuento,
+        CostoEnvio = pe.CostoEnvio,
+        Impuestos = pe.Impuestos,
+        TotalSubpedido = pe.TotalSubpedido,
+        PorcentajeComisionAplicado = pe.PorcentajeComisionAplicado,
+        MontoComision = pe.MontoComision,
+        MontoNetoEmpresa = pe.MontoNetoEmpresa,
+        CreadoEn = pe.CreadoEn,
+        Detalles = pe.Detalles
+            .OrderBy(d => d.PedidoDetalleId)
+            .Select(ToDetalleDto)
+            .ToList(),
+        Historial = pe.HistorialPedidos
+            .OrderBy(h => h.FechaCambio)
+            .ThenBy(h => h.HistorialId)
+            .Select(ToHistorialDto)
+            .ToList()
+    };
+
+    public static PedidoResponseDto ToPedidoDto(Pedido p) => new()
+    {
+        PedidoId = p.PedidoId,
+        NumeroPedido = p.NumeroPedido,
+        UsuarioId = p.UsuarioId,
+        EstadoId = p.EstadoId,
+        EstadoCodigo = p.Estado?.Codigo ?? string.Empty,
+        EstadoNombre = p.Estado?.Nombre ?? string.Empty,
+        PromocionId = p.PromocionId,
+        PromocionCodigo = p.Promocion?.CodigoCupon,
+        DireccionEnvio = p.DireccionEnvio,
+        Moneda = p.Moneda,
+        Subtotal = p.Subtotal,
+        DescuentoTotal = p.DescuentoTotal,
+        CostoEnvioTotal = p.CostoEnvioTotal,
+        ImpuestosTotal = p.ImpuestosTotal,
+        TotalGeneral = p.TotalGeneral,
+        CreadoEn = p.CreadoEn,
+        Subpedidos = p.PedidosEmpresas
+            .OrderBy(pe => pe.PedidoEmpresaId)
+            .Select(ToSubpedidoDto)
+            .ToList(),
+        Historial = p.HistorialPedidos
+            .OrderBy(h => h.FechaCambio)
+            .ThenBy(h => h.HistorialId)
+            .Select(ToHistorialDto)
+            .ToList()
+    };
 }

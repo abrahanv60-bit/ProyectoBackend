@@ -3,11 +3,13 @@ using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 using Backend.Modules.Catalogo.DTOs;
 using Backend.Modules.Catalogo.Entities;
+using Backend.Modules.UsuariosSeguridad.Services;
 
 namespace Backend.Modules.Catalogo.Controllers;
 
 [ApiController]
 [Route("api/marcas")]
+[AppAuthorize]
 public class MarcasController : ControllerBase
 {
     private readonly AppDbContext _context;
@@ -18,6 +20,7 @@ public class MarcasController : ControllerBase
     }
 
     [HttpGet]
+    [AppAllowAnonymous]
     public async Task<ActionResult<IEnumerable<MarcaResponseDto>>> GetAll(
         [FromQuery] bool? activa,
         CancellationToken cancellationToken)
@@ -37,6 +40,7 @@ public class MarcasController : ControllerBase
     }
 
     [HttpGet("{id:int}")]
+    [AppAllowAnonymous]
     public async Task<ActionResult<MarcaResponseDto>> GetById(
         int id,
         CancellationToken cancellationToken)
@@ -52,6 +56,7 @@ public class MarcasController : ControllerBase
     }
 
     [HttpPost]
+    [AppAuthorize(RequiereVendedorOAdmin = true)]
     public async Task<ActionResult<MarcaResponseDto>> Create(
         [FromBody] MarcaCreateDto input,
         CancellationToken cancellationToken)
@@ -86,6 +91,7 @@ public class MarcasController : ControllerBase
     }
 
     [HttpPut("{id:int}")]
+    [AppAuthorize(SoloAdminPlataforma = true)]
     public async Task<ActionResult<MarcaResponseDto>> Update(
         int id,
         [FromBody] MarcaUpdateDto input,
@@ -123,6 +129,7 @@ public class MarcasController : ControllerBase
     }
 
     [HttpDelete("{id:int}")]
+    [AppAuthorize(SoloAdminPlataforma = true)]
     public async Task<IActionResult> Delete(int id, CancellationToken cancellationToken)
     {
         var marca = await _context.Marcas

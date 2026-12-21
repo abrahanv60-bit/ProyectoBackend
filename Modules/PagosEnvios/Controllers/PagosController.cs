@@ -1,7 +1,9 @@
-
+using System.Text.Json;
 using Backend.Data;
 using Backend.Modules.PagosEnvios.DTOs;
 using Backend.Modules.PagosEnvios.Entities;
+using Backend.Modules.PedidosPromociones.Services;
+using Backend.Modules.UsuariosSeguridad.Services;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 
@@ -9,16 +11,20 @@ namespace Backend.Modules.PagosEnvios.Controllers;
 
 [ApiController]
 [Route("api/[controller]")]
+[AppAuthorize]
 public class PagosController : ControllerBase
 {
     private readonly AppDbContext _context;
+    private readonly OrderWorkflowService _workflowService;
 
-    public PagosController(AppDbContext context)
+    public PagosController(AppDbContext context, OrderWorkflowService workflowService)
     {
         _context = context;
+        _workflowService = workflowService;
     }
 
     [HttpGet]
+    [AppAuthorize(SoloAdminPlataforma = true)]
     public async Task<ActionResult<IEnumerable<PagoResponseDto>>> GetAll(
         CancellationToken cancellationToken)
     {
@@ -51,6 +57,19 @@ public class PagosController : ControllerBase
         if (pago is null)
             return NotFound(new { mensaje = "Pago no encontrado." });
 
+        var currentUser = HttpContext.GetAuthUser()!;
+        if (!currentUser.EsAdminPlataforma)
+        {
+            var pedidoUsuarioId = await _context.Pedidos
+                .AsNoTracking()
+                .Where(p => p.PedidoId == pago.PedidoId)
+                .Select(p => (long?)p.UsuarioId)
+                .FirstOrDefaultAsync(cancellationToken);
+
+            if (pedidoUsuarioId != currentUser.UsuarioId)
+                return AuthHelper.ForbiddenResult("No tienes permiso para consultar este pago.");
+        }
+
         return Ok(ToResponse(pago));
     }
 
@@ -59,11 +78,18 @@ public class PagosController : ControllerBase
         long pedidoId,
         CancellationToken cancellationToken)
     {
-        var existePedido = await _context.Pedidos
-            .AnyAsync(p => p.PedidoId == pedidoId, cancellationToken);
+        var pedidoInfo = await _context.Pedidos
+            .AsNoTracking()
+            .Where(p => p.PedidoId == pedidoId)
+            .Select(p => new { p.PedidoId, p.UsuarioId })
+            .FirstOrDefaultAsync(cancellationToken);
 
-        if (!existePedido)
+        if (pedidoInfo is null)
             return NotFound(new { mensaje = "Pedido no encontrado." });
+
+        var currentUser = HttpContext.GetAuthUser()!;
+        if (!currentUser.EsAdminPlataforma && pedidoInfo.UsuarioId != currentUser.UsuarioId)
+            return AuthHelper.ForbiddenResult("No tienes permiso para consultar los pagos de este pedido.");
 
         var pagos = await _context.Pagos
             .AsNoTracking()
@@ -88,13 +114,61 @@ public class PagosController : ControllerBase
         [FromBody] PagoCreateDto input,
         CancellationToken cancellationToken)
     {
-        var pedidoExiste = await _context.Pedidos
-            .AnyAsync(p => p.PedidoId == input.PedidoId, cancellationToken);
+        var pedidoInfo = await _context.Pedidos
+            .AsNoTracking()
+            .Where(p => p.PedidoId == input.PedidoId)
+            .Select(p => new
+            {
+                p.PedidoId,
+                p.UsuarioId,
+                p.TotalGeneral,
+                p.Moneda,
+                EstadoCodigo = p.Estado.Codigo
+            })
+            .FirstOrDefaultAsync(cancellationToken);
 
-        if (!pedidoExiste)
+        if (pedidoInfo is null)
             return NotFound(new { mensaje = "El pedido indicado no existe." });
 
+        var currentUser = HttpContext.GetAuthUser()!;
+        if (!currentUser.EsAdminPlataforma && pedidoInfo.UsuarioId != currentUser.UsuarioId)
+            return AuthHelper.ForbiddenResult("No tienes permiso para registrar pagos en un pedido de otro usuario.");
+
+        if (OrderWorkflowService.EsEstadoCancelado(pedidoInfo.EstadoCodigo))
+            return Conflict(new { mensaje = "No se pueden registrar pagos para un pedido cancelado." });
+
+        var yaCapturado = await _context.Pagos
+            .AsNoTracking()
+            .AnyAsync(p => p.PedidoId == input.PedidoId && p.EstadoPago == "CAPTURADO", cancellationToken);
+
+        if (yaCapturado)
+            return Conflict(new { mensaje = "El pedido ya cuenta con un pago capturado." });
+
+        var monedaInput = input.Moneda.Trim().ToUpperInvariant();
+        if (monedaInput.Length != 3)
+            return BadRequest(new { mensaje = "La moneda debe tener exactamente 3 caracteres." });
+
+        var monedaPedido = pedidoInfo.Moneda.Trim().ToUpperInvariant();
+        if (!string.Equals(monedaInput, monedaPedido, StringComparison.Ordinal))
+        {
+            return BadRequest(new
+            {
+                mensaje = $"La moneda del pago ('{monedaInput}') no coincide con la moneda del pedido ('{monedaPedido}')."
+            });
+        }
+
+        var montoRedondeado = Math.Round(input.Monto, 2, MidpointRounding.AwayFromZero);
+        var totalPedidoRedondeado = Math.Round(pedidoInfo.TotalGeneral, 2, MidpointRounding.AwayFromZero);
+        if (montoRedondeado != totalPedidoRedondeado)
+        {
+            return BadRequest(new
+            {
+                mensaje = $"El monto del pago ({montoRedondeado:0.00}) debe coincidir con el total general del pedido ({totalPedidoRedondeado:0.00})."
+            });
+        }
+
         var metodo = await _context.MetodosPago
+            .AsNoTracking()
             .FirstOrDefaultAsync(
                 m => m.MetodoPagoId == input.MetodoPagoId,
                 cancellationToken);
@@ -113,9 +187,6 @@ public class PagosController : ControllerBase
                 return Conflict(new { mensaje = "La transacción externa ya está registrada." });
         }
 
-        if (input.Moneda.Trim().Length != 3)
-            return BadRequest(new { mensaje = "La moneda debe tener exactamente 3 caracteres." });
-
         var pago = new Pago
         {
             PedidoId = input.PedidoId,
@@ -123,8 +194,8 @@ public class PagosController : ControllerBase
             TransaccionExternaId = string.IsNullOrWhiteSpace(input.TransaccionExternaId)
                 ? null
                 : input.TransaccionExternaId.Trim(),
-            Monto = input.Monto,
-            Moneda = input.Moneda.Trim().ToUpperInvariant(),
+            Monto = montoRedondeado,
+            Moneda = monedaInput,
             EstadoPago = "PENDIENTE",
             FechaPago = DateTime.UtcNow
         };
@@ -139,17 +210,12 @@ public class PagosController : ControllerBase
     }
 
     [HttpPut("{id:long}/estado")]
+    [AppAuthorize(SoloAdminPlataforma = true)]
     public async Task<ActionResult<PagoResponseDto>> UpdateEstado(
         long id,
         [FromBody] PagoUpdateDto input,
         CancellationToken cancellationToken)
     {
-        var pago = await _context.Pagos
-            .FirstOrDefaultAsync(p => p.PagoId == id, cancellationToken);
-
-        if (pago is null)
-            return NotFound(new { mensaje = "Pago no encontrado." });
-
         var estadosPermitidos = new[]
         {
             "PENDIENTE",
@@ -164,25 +230,44 @@ public class PagosController : ControllerBase
         if (!estadosPermitidos.Contains(nuevoEstado))
             return BadRequest(new { mensaje = "El estado de pago no es válido." });
 
-        pago.EstadoPago = nuevoEstado;
-        pago.RespuestaPasarela = input.RespuestaPasarela;
+        var respuestaPasarela = string.IsNullOrWhiteSpace(input.RespuestaPasarela)
+            ? null
+            : input.RespuestaPasarela.Trim();
 
-        await _context.SaveChangesAsync(cancellationToken);
+        if (respuestaPasarela is not null)
+        {
+            try
+            {
+                using var _ = JsonDocument.Parse(respuestaPasarela);
+            }
+            catch (JsonException)
+            {
+                return BadRequest(new { mensaje = "El campo RespuestaPasarela debe contener un JSON válido." });
+            }
+        }
 
-        return Ok(ToResponse(pago));
+        var currentUser = HttpContext.GetAuthUser()!;
+        var result = await _workflowService.ActualizarEstadoPagoYSincronizarAsync(
+            id,
+            nuevoEstado,
+            respuestaPasarela,
+            currentUser.UsuarioId,
+            cancellationToken);
+
+        if (!result.Exito || result.Data is null)
+            return StatusCode(result.StatusCode, new { mensaje = result.MensajeError });
+
+        return Ok(ToResponse(result.Data));
     }
 
-    private static PagoResponseDto ToResponse(Pago p)
-    {
-        return new PagoResponseDto(
-            p.PagoId,
-            p.PedidoId,
-            p.MetodoPagoId,
-            p.TransaccionExternaId,
-            p.Monto,
-            p.Moneda,
-            p.EstadoPago,
-            p.RespuestaPasarela,
-            p.FechaPago);
-    }
+    private static PagoResponseDto ToResponse(Pago p) => new(
+        p.PagoId,
+        p.PedidoId,
+        p.MetodoPagoId,
+        p.TransaccionExternaId,
+        p.Monto,
+        p.Moneda,
+        p.EstadoPago,
+        p.RespuestaPasarela,
+        p.FechaPago);
 }

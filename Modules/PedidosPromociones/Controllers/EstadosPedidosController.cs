@@ -2,6 +2,7 @@ using Backend.Data;
 using Backend.Modules.PedidosPromociones.DTOs;
 using Backend.Modules.PedidosPromociones.Entities;
 using Backend.Modules.PedidosPromociones.Services;
+using Backend.Modules.UsuariosSeguridad.Services;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 
@@ -9,7 +10,7 @@ namespace Backend.Modules.PedidosPromociones.Controllers;
 
 [ApiController]
 [Route("api/[controller]")]
-[PedidosAuthorize]
+[AppAuthorize]
 public class EstadosPedidosController : ControllerBase
 {
     private static readonly HashSet<string> AmbitosPermitidos = ["GLOBAL", "SUBPEDIDO", "AMBOS"];
@@ -21,7 +22,7 @@ public class EstadosPedidosController : ControllerBase
     }
 
     [HttpGet]
-    public async Task<ActionResult<IEnumerable<EstadoPedido>>> GetAll(
+    public async Task<ActionResult<IEnumerable<EstadoPedidoResponseDto>>> GetAll(
         [FromQuery] string? ambito,
         CancellationToken cancellationToken)
     {
@@ -46,11 +47,11 @@ public class EstadosPedidosController : ControllerBase
             .ThenBy(e => e.EstadoId)
             .ToListAsync(cancellationToken);
 
-        return Ok(estados);
+        return Ok(estados.Select(PedidosPromocionesHelper.ToEstadoDto));
     }
 
     [HttpGet("{id:int}")]
-    public async Task<ActionResult<EstadoPedido>> GetById(short id, CancellationToken cancellationToken)
+    public async Task<ActionResult<EstadoPedidoResponseDto>> GetById(short id, CancellationToken cancellationToken)
     {
         var estado = await _context.EstadosPedidos
             .AsNoTracking()
@@ -59,11 +60,12 @@ public class EstadosPedidosController : ControllerBase
         if (estado is null)
             return NotFound(new { mensaje = $"Estado de pedido con ID {id} no encontrado." });
 
-        return Ok(estado);
+        return Ok(PedidosPromocionesHelper.ToEstadoDto(estado));
     }
 
     [HttpPost]
-    public async Task<ActionResult<EstadoPedido>> Create(
+    [AppAuthorize(SoloAdminPlataforma = true)]
+    public async Task<ActionResult<EstadoPedidoResponseDto>> Create(
         [FromBody] EstadoPedidoRequestDto input,
         CancellationToken cancellationToken)
     {
@@ -95,11 +97,12 @@ public class EstadosPedidosController : ControllerBase
         _context.EstadosPedidos.Add(estado);
         await _context.SaveChangesAsync(cancellationToken);
 
-        return CreatedAtAction(nameof(GetById), new { id = estado.EstadoId }, estado);
+        return CreatedAtAction(nameof(GetById), new { id = estado.EstadoId }, PedidosPromocionesHelper.ToEstadoDto(estado));
     }
 
     [HttpPut("{id:int}")]
-    public async Task<ActionResult<EstadoPedido>> Update(
+    [AppAuthorize(SoloAdminPlataforma = true)]
+    public async Task<ActionResult<EstadoPedidoResponseDto>> Update(
         short id,
         [FromBody] EstadoPedidoRequestDto input,
         CancellationToken cancellationToken)
@@ -134,10 +137,11 @@ public class EstadosPedidosController : ControllerBase
 
         await _context.SaveChangesAsync(cancellationToken);
 
-        return Ok(estado);
+        return Ok(PedidosPromocionesHelper.ToEstadoDto(estado));
     }
 
     [HttpDelete("{id:int}")]
+    [AppAuthorize(SoloAdminPlataforma = true)]
     public async Task<IActionResult> Delete(short id, CancellationToken cancellationToken)
     {
         var estado = await _context.EstadosPedidos

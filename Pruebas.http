@@ -1,50 +1,54 @@
 # Guía de pruebas del marketplace (VS Code: extensión "REST Client"; Visual Studio: abrir este archivo).
 # Ejecuta las peticiones EN ORDEN. Después de cada una, copia el ID de la respuesta
 # a la variable de arriba (@usuarioId, @empresaId, ...) antes de pasar a la siguiente.
+# Nota: Los endpoints administrativos (crear roles, verificar empresas, etc.) requieren un token con rol ADMIN de ámbito PLATAFORMA.
 
 @host = http://localhost:5287
-@token = eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiIyIiwiZW1haWwiOiJ2ZW5kZWRvcjFAdGVzdC5jb20iLCJuYW1lIjoiSmVmZnJleSBFcHN0ZWluIiwicm9sZXMiOltdLCJlbXByZXNhc19pZHMiOltdLCJ0aWVuZGFzX2lkcyI6W10sImlzcyI6IkJhY2tlbmQuUGVkaWRvc1Byb21vY2lvbmVzIiwiYXVkIjoiQmFja2VuZC5QZWRpZG9zUHJvbW9jaW9uZXMiLCJpYXQiOjE3OTc4MTMzMjgsImV4cCI6MTc5Nzg0MjEyOH0.Q_hr-x8WPTsMhQ1aJiXMgP54BID3b3Asvzh7o5ExNjc
-@usuarioId = 2
-@rolId = 0
-@empresaId = 0
-@direccionId = 0
-@tiendaId = 0
-@almacenId = 0
-@productoId = 0
-@varianteId = 0
-@inventarioId = 0
+@tokenAdmin = REEMPLAZAR_CON_TOKEN_ADMIN_PLATAFORMA
+@token = REEMPLAZAR_CON_TOKEN_VENDEDOR
+@usuarioId = 1
+@rolId = 1
+@empresaId = 1
+@direccionId = 1
+@tiendaId = 1
+@almacenId = 1
+@productoId = 1
+@varianteId = 1
+@inventarioId = 1
 @tokenInvitado =
 
-### ===== 1. Registro (devuelve token y usuarioId) =====
+### ===== 1. Registro de vendedor (devuelve token y usuarioId) =====
 POST {{host}}/api/PedidosAuth/register
 Content-Type: application/json
 
 {
-  "email": "vendedor1@test.com",
-  "password": "ded123",
-  "nombres": "Jeffrey",
-  "apellidos": "Epstein",
-  "telefono": "9999999"
+  "email": "carlos.mendoza@tiendademo.com",
+  "password": "ClaveSegura123",
+  "nombres": "Carlos",
+  "apellidos": "Mendoza",
+  "telefono": "70012345"
 }
 
 ### Login (si ya existe el usuario). Copia "token" a @token
 POST {{host}}/api/PedidosAuth/login
 Content-Type: application/json
 
-{ "email": "vendedor@test.com", "password": "Clave12345" }
+{ "email": "carlos.mendoza@tiendademo.com", "password": "ClaveSegura123" }
 
 ### Debe responder 200 con tus datos; sin el header Authorization debe dar 401
 GET {{host}}/api/PedidosAuth/me
 Authorization: Bearer {{token}}
 
-### ===== 2. Rol de empresa (copia rolId) =====
+### ===== 2. Rol de empresa (requiere Admin Plataforma; copia rolId) =====
 POST {{host}}/api/Roles
+Authorization: Bearer {{tokenAdmin}}
 Content-Type: application/json
 
 { "nombre": "PROPIETARIO", "ambito": "EMPRESA", "descripcion": "Dueño de empresa" }
 
 ### ===== 3. Empresa (copia empresaId) =====
 POST {{host}}/api/empresas
+Authorization: Bearer {{token}}
 Content-Type: application/json
 
 {
@@ -55,15 +59,17 @@ Content-Type: application/json
   "telefonoCorporativo": "70000001"
 }
 
-### ===== 4. Vincular el usuario a la empresa =====
+### ===== 4. Vincular el usuario creador a la empresa =====
 # Sin este paso, tiendas, inventarios y movimientos responden 403.
 POST {{host}}/api/empresas/{{empresaId}}/usuarios
+Authorization: Bearer {{token}}
 Content-Type: application/json
 
 { "usuarioId": {{usuarioId}}, "rolId": {{rolId}} }
 
 ### ===== 5. Dirección (copia direccionId) =====
 POST {{host}}/api/Direcciones
+Authorization: Bearer {{token}}
 Content-Type: application/json
 
 {
@@ -101,13 +107,14 @@ Content-Type: application/json
 
 ### ===== 7. Almacén (copia almacenId) =====
 POST {{host}}/api/empresas/{{empresaId}}/almacenes
+Authorization: Bearer {{token}}
 Content-Type: application/json
 
 { "direccionId": {{direccionId}}, "nombre": "Almacén central", "codigoAlmacen": "ALM-01" }
 
 ### ===== 8. Producto PUBLICADO (copia productoId) =====
-# El tipo de dato de tiendaId ahora es long; si el producto se crea, la relación con tiendas funciona.
 POST {{host}}/api/productos
+Authorization: Bearer {{token}}
 Content-Type: application/json
 
 {
@@ -121,6 +128,7 @@ Content-Type: application/json
 
 ### ===== 9. Variante (copia varianteId) =====
 POST {{host}}/api/productos-variantes
+Authorization: Bearer {{token}}
 Content-Type: application/json
 
 { "productoId": {{productoId}}, "sku": "POL-001-M", "precio": 85.50, "esDefault": true, "activa": true }
@@ -218,15 +226,16 @@ Content-Type: application/json
 GET {{host}}/api/listas-deseos
 Authorization: Bearer {{token}}
 
-### ===== 15. Seguridad de contraseñas =====
-# Crea un usuario por la ruta de Usuarios; la respuesta NO debe incluir passwordHash.
+### ===== 15. Seguridad de contraseñas (creación administrativa) =====
+# Crea un usuario por la ruta administrativa de Usuarios; la respuesta NO debe incluir passwordHash.
 POST {{host}}/api/Usuarios
+Authorization: Bearer {{tokenAdmin}}
 Content-Type: application/json
 
-{ "email": "otro@test.com", "password": "Clave12345", "nombres": "Otro", "apellidos": "Usuario" }
+{ "email": "laura.gomez@test.com", "password": "Clave12345", "nombres": "Laura", "apellidos": "Gómez" }
 
 ### Ese usuario debe poder iniciar sesión con su contraseña
 POST {{host}}/api/PedidosAuth/login
 Content-Type: application/json
 
-{ "email": "otro@test.com", "password": "Clave12345" }
+{ "email": "laura.gomez@test.com", "password": "Clave12345" }

@@ -2,6 +2,7 @@ using Backend.Data;
 using Backend.Modules.PedidosPromociones.DTOs;
 using Backend.Modules.PedidosPromociones.Entities;
 using Backend.Modules.PedidosPromociones.Services;
+using Backend.Modules.UsuariosSeguridad.Services;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 
@@ -9,18 +10,20 @@ namespace Backend.Modules.PedidosPromociones.Controllers;
 
 [ApiController]
 [Route("api/[controller]")]
-[PedidosAuthorize]
+[AppAuthorize]
 public class PedidosEmpresasController : ControllerBase
 {
     private readonly AppDbContext _context;
+    private readonly OrderWorkflowService _workflowService;
 
-    public PedidosEmpresasController(AppDbContext context)
+    public PedidosEmpresasController(AppDbContext context, OrderWorkflowService workflowService)
     {
         _context = context;
+        _workflowService = workflowService;
     }
 
     [HttpGet("pedido/{pedidoId:long}")]
-    public async Task<ActionResult<IEnumerable<PedidoEmpresa>>> GetByPedido(
+    public async Task<ActionResult<IEnumerable<PedidoEmpresaResponseDto>>> GetByPedido(
         long pedidoId,
         CancellationToken cancellationToken)
     {
@@ -33,58 +36,47 @@ public class PedidosEmpresasController : ControllerBase
         if (pedidoInfo is null)
             return NotFound(new { mensaje = $"Pedido con ID {pedidoId} no encontrado." });
 
-        var currentUser = HttpContext.GetPedidosAuthUser()!;
-        var query = _context.PedidosEmpresas
-            .AsNoTracking()
-            .Include(pe => pe.Estado)
-            .Include(pe => pe.Detalles)
+        var currentUser = HttpContext.GetAuthUser()!;
+        var query = ConsultaSubpedidoCompleta()
             .Where(pe => pe.PedidoId == pedidoId);
 
-        if (!currentUser.EsAdmin && pedidoInfo.UsuarioId != currentUser.UsuarioId)
+        if (!currentUser.EsAdminPlataforma && pedidoInfo.UsuarioId != currentUser.UsuarioId)
         {
             if (currentUser.TiendasIds.Count == 0)
-                return PedidosAuthHelper.ForbiddenResult("No tienes permiso para consultar los sub-pedidos de este pedido.");
+                return AuthHelper.ForbiddenResult("No tienes permiso para consultar los sub-pedidos de este pedido.");
 
             query = query.Where(pe => currentUser.TiendasIds.Contains(pe.TiendaId));
         }
 
         var subpedidos = await query.ToListAsync(cancellationToken);
 
-        if (!currentUser.EsAdmin && pedidoInfo.UsuarioId != currentUser.UsuarioId && subpedidos.Count == 0)
-            return PedidosAuthHelper.ForbiddenResult("No tienes permiso para consultar los sub-pedidos de este pedido.");
+        if (!currentUser.EsAdminPlataforma && pedidoInfo.UsuarioId != currentUser.UsuarioId && subpedidos.Count == 0)
+            return AuthHelper.ForbiddenResult("No tienes permiso para consultar los sub-pedidos de este pedido.");
 
-        return Ok(subpedidos);
+        return Ok(subpedidos.Select(PedidosPromocionesHelper.ToSubpedidoDto));
     }
 
     [HttpGet("tienda/{tiendaId:long}")]
-    public async Task<ActionResult<IEnumerable<PedidoEmpresa>>> GetByTienda(
+    public async Task<ActionResult<IEnumerable<PedidoEmpresaResponseDto>>> GetByTienda(
         long tiendaId,
         CancellationToken cancellationToken)
     {
-        var currentUser = HttpContext.GetPedidosAuthUser()!;
-        if (!currentUser.EsAdmin && !currentUser.TiendasIds.Contains(tiendaId))
-            return PedidosAuthHelper.ForbiddenResult("No tienes permiso para consultar los sub-pedidos de esta tienda.");
+        var currentUser = HttpContext.GetAuthUser()!;
+        if (!currentUser.PuedeGestionarTienda(tiendaId))
+            return AuthHelper.ForbiddenResult("No tienes permiso para consultar los sub-pedidos de esta tienda.");
 
-        var subpedidos = await _context.PedidosEmpresas
-            .AsNoTracking()
-            .Include(pe => pe.Estado)
-            .Include(pe => pe.Detalles)
+        var subpedidos = await ConsultaSubpedidoCompleta()
             .Where(pe => pe.TiendaId == tiendaId)
             .OrderByDescending(pe => pe.CreadoEn)
             .ToListAsync(cancellationToken);
 
-        return Ok(subpedidos);
+        return Ok(subpedidos.Select(PedidosPromocionesHelper.ToSubpedidoDto));
     }
 
     [HttpGet("{id:long}")]
-    public async Task<ActionResult<PedidoEmpresa>> GetById(long id, CancellationToken cancellationToken)
+    public async Task<ActionResult<PedidoEmpresaResponseDto>> GetById(long id, CancellationToken cancellationToken)
     {
-        var subpedido = await _context.PedidosEmpresas
-            .AsNoTracking()
-            .Include(pe => pe.Estado)
-            .Include(pe => pe.PromocionTienda)
-            .Include(pe => pe.Detalles)
-            .Include(pe => pe.HistorialPedidos.OrderBy(h => h.FechaCambio))
+        var subpedido = await ConsultaSubpedidoCompleta()
             .FirstOrDefaultAsync(pe => pe.PedidoEmpresaId == id, cancellationToken);
 
         if (subpedido is null)
@@ -96,19 +88,20 @@ public class PedidosEmpresasController : ControllerBase
             .Select(p => p.UsuarioId)
             .FirstOrDefaultAsync(cancellationToken);
 
-        var currentUser = HttpContext.GetPedidosAuthUser()!;
-        if (!currentUser.EsAdmin
+        var currentUser = HttpContext.GetAuthUser()!;
+        if (!currentUser.EsAdminPlataforma
             && pedidoUsuarioId != currentUser.UsuarioId
             && !currentUser.TiendasIds.Contains(subpedido.TiendaId))
         {
-            return PedidosAuthHelper.ForbiddenResult("No tienes permiso para acceder a este sub-pedido.");
+            return AuthHelper.ForbiddenResult("No tienes permiso para acceder a este sub-pedido.");
         }
 
-        return Ok(subpedido);
+        return Ok(PedidosPromocionesHelper.ToSubpedidoDto(subpedido));
     }
 
     [HttpPost]
-    public async Task<ActionResult<PedidoEmpresa>> Create(
+    [AppAuthorize(SoloAdminPlataforma = true)]
+    public async Task<ActionResult<PedidoEmpresaResponseDto>> Create(
         [FromBody] CrearSubpedidoIndividualDto input,
         CancellationToken cancellationToken)
     {
@@ -118,9 +111,6 @@ public class PedidosEmpresasController : ControllerBase
         if (input.CostoEnvio < 0)
             return BadRequest(new { mensaje = "El costo de envío no puede ser negativo." });
 
-        if (input.PorcentajeComisionAplicado < 0 || input.PorcentajeComisionAplicado > 100)
-            return BadRequest(new { mensaje = "El porcentaje de comisión debe estar entre 0 y 100." });
-
         var pedido = await _context.Pedidos
             .Include(p => p.PedidosEmpresas)
             .Include(p => p.Promocion)
@@ -129,20 +119,57 @@ public class PedidosEmpresasController : ControllerBase
         if (pedido is null)
             return NotFound(new { mensaje = $"Pedido con ID {input.PedidoId} no encontrado." });
 
-        var currentUser = HttpContext.GetPedidosAuthUser()!;
-        if (!currentUser.EsAdmin
-            && pedido.UsuarioId != currentUser.UsuarioId
-            && !currentUser.TiendasIds.Contains(input.TiendaId))
-        {
-            return PedidosAuthHelper.ForbiddenResult("No tienes permiso para crear sub-pedidos en este pedido.");
-        }
-
-        if (input.UsuarioCambioId.HasValue && input.UsuarioCambioId.Value != currentUser.UsuarioId && !currentUser.EsAdmin)
-            return PedidosAuthHelper.ForbiddenResult("No puedes registrar acciones a nombre de otro usuario.");
+        var currentUser = HttpContext.GetAuthUser()!;
 
         var tiendaDuplicada = pedido.PedidosEmpresas.Any(pe => pe.TiendaId == input.TiendaId);
         if (tiendaDuplicada)
             return Conflict(new { mensaje = $"El pedido {input.PedidoId} ya tiene un sub-pedido para la tienda {input.TiendaId}." });
+
+        var tiendaInfo = await _context.Tiendas
+            .AsNoTracking()
+            .Where(t => t.TiendaId == input.TiendaId)
+            .Select(t => new { t.TiendaId, t.EmpresaId, t.Estado, TasaComisionBase = t.Empresa.TasaComisionBase })
+            .FirstOrDefaultAsync(cancellationToken);
+
+        if (tiendaInfo is null)
+            return NotFound(new { mensaje = $"Tienda con ID {input.TiendaId} no encontrada." });
+
+        if (tiendaInfo.Estado != "ACTIVA")
+            return BadRequest(new { mensaje = $"La tienda {input.TiendaId} no se encuentra activa." });
+
+        var varianteIdsSolicitadas = input.Detalles
+            .Select(d => d.VarianteId)
+            .Distinct()
+            .ToList();
+
+        var variantesPorId = await _context.ProductosVariantes
+            .AsNoTracking()
+            .Where(v => varianteIdsSolicitadas.Contains(v.VarianteId))
+            .Select(v => new
+            {
+                v.VarianteId,
+                v.Sku,
+                v.Precio,
+                v.Activa,
+                ProductoNombre = v.Producto.Nombre,
+                ProductoEstado = v.Producto.Estado,
+                v.Producto.TiendaId
+            })
+            .ToDictionaryAsync(v => v.VarianteId, cancellationToken);
+
+        var almacenIdsSolicitados = input.Detalles
+            .Where(d => d.AlmacenId.HasValue)
+            .Select(d => d.AlmacenId!.Value)
+            .Distinct()
+            .ToList();
+
+        var almacenesEmpresaPorId = almacenIdsSolicitados.Count == 0
+            ? new Dictionary<long, long>()
+            : await _context.Almacenes
+                .AsNoTracking()
+                .Where(a => almacenIdsSolicitados.Contains(a.AlmacenId))
+                .Select(a => new { a.AlmacenId, a.EmpresaId })
+                .ToDictionaryAsync(a => a.AlmacenId, a => a.EmpresaId, cancellationToken);
 
         var estado = await _context.EstadosPedidos
             .AsNoTracking()
@@ -171,12 +198,34 @@ public class PedidosEmpresasController : ControllerBase
             EstadoId = input.EstadoId,
             PromocionTiendaId = input.PromocionTiendaId,
             CostoEnvio = input.CostoEnvio,
-            PorcentajeComisionAplicado = input.PorcentajeComisionAplicado,
+            PorcentajeComisionAplicado = tiendaInfo.TasaComisionBase,
             CreadoEn = ahora
         };
 
         foreach (var detDto in input.Detalles)
         {
+            if (!variantesPorId.TryGetValue(detDto.VarianteId, out var variante))
+                return NotFound(new { mensaje = $"Variante con ID {detDto.VarianteId} no encontrada." });
+
+            if (variante.TiendaId != input.TiendaId)
+                return BadRequest(new { mensaje = $"La variante {detDto.VarianteId} no pertenece a la tienda {input.TiendaId}." });
+
+            if (!variante.Activa || variante.ProductoEstado != "PUBLICADO")
+                return BadRequest(new { mensaje = $"La variante {variante.Sku} no se encuentra activa y publicada." });
+
+            if (detDto.AlmacenId.HasValue)
+            {
+                if (!almacenesEmpresaPorId.TryGetValue(detDto.AlmacenId.Value, out var empresaIdAlmacen))
+                    return NotFound(new { mensaje = $"Almacén con ID {detDto.AlmacenId.Value} no encontrado." });
+
+                if (empresaIdAlmacen != tiendaInfo.EmpresaId)
+                    return BadRequest(new { mensaje = $"El almacén {detDto.AlmacenId.Value} no pertenece a la empresa de la tienda {input.TiendaId}." });
+            }
+
+            detDto.NombreProducto = variante.ProductoNombre;
+            detDto.Sku = variante.Sku;
+            detDto.PrecioUnitario = variante.Precio;
+
             var (valido, errDet, detalle) = PedidosPromocionesHelper.ConstruirDetalle(detDto);
             if (!valido || detalle is null)
                 return BadRequest(new { mensaje = errDet });
@@ -252,37 +301,33 @@ public class PedidosEmpresasController : ControllerBase
         await _context.SaveChangesAsync(cancellationToken);
         await transaction.CommitAsync(cancellationToken);
 
-        return CreatedAtAction(nameof(GetById), new { id = subpedido.PedidoEmpresaId }, subpedido);
+        var creado = await ConsultaSubpedidoCompleta()
+            .FirstAsync(pe => pe.PedidoEmpresaId == subpedido.PedidoEmpresaId, cancellationToken);
+
+        return CreatedAtAction(nameof(GetById), new { id = subpedido.PedidoEmpresaId }, PedidosPromocionesHelper.ToSubpedidoDto(creado));
     }
 
     [HttpPatch("{id:long}/estado")]
-    public async Task<ActionResult<PedidoEmpresa>> UpdateEstado(
+    public async Task<ActionResult<PedidoEmpresaResponseDto>> UpdateEstado(
         long id,
         [FromBody] ActualizarEstadoPedidoDto input,
         CancellationToken cancellationToken)
     {
         var subpedido = await _context.PedidosEmpresas
+            .Include(pe => pe.Estado)
             .FirstOrDefaultAsync(pe => pe.PedidoEmpresaId == id, cancellationToken);
 
         if (subpedido is null)
             return NotFound(new { mensaje = $"Sub-pedido con ID {id} no encontrado." });
 
-        var pedidoUsuarioId = await _context.Pedidos
-            .AsNoTracking()
-            .Where(p => p.PedidoId == subpedido.PedidoId)
-            .Select(p => p.UsuarioId)
-            .FirstOrDefaultAsync(cancellationToken);
-
-        var currentUser = HttpContext.GetPedidosAuthUser()!;
-        if (!currentUser.EsAdmin
-            && pedidoUsuarioId != currentUser.UsuarioId
-            && !currentUser.TiendasIds.Contains(subpedido.TiendaId))
+        var currentUser = HttpContext.GetAuthUser()!;
+        if (!currentUser.PuedeGestionarTienda(subpedido.TiendaId))
         {
-            return PedidosAuthHelper.ForbiddenResult("No tienes permiso para actualizar el estado de este sub-pedido.");
+            return AuthHelper.ForbiddenResult("Solo la tienda vendedora o un administrador de plataforma pueden actualizar el estado de este sub-pedido.");
         }
 
-        if (input.UsuarioCambioId.HasValue && input.UsuarioCambioId.Value != currentUser.UsuarioId && !currentUser.EsAdmin)
-            return PedidosAuthHelper.ForbiddenResult("No puedes registrar cambios de estado a nombre de otro usuario.");
+        if (input.UsuarioCambioId.HasValue && input.UsuarioCambioId.Value != currentUser.UsuarioId && !currentUser.EsAdminPlataforma)
+            return AuthHelper.ForbiddenResult("No puedes registrar cambios de estado a nombre de otro usuario.");
 
         var estadoNuevo = await _context.EstadosPedidos
             .AsNoTracking()
@@ -305,10 +350,28 @@ public class PedidosEmpresasController : ControllerBase
 
         await using var transaction = await _context.Database.BeginTransactionAsync(cancellationToken);
 
+        var usuarioCambioId = input.UsuarioCambioId ?? currentUser.UsuarioId;
+        var ahora = DateTime.UtcNow;
+
+        if (OrderWorkflowService.EsEstadoCancelado(estadoNuevo.Codigo)
+            && !OrderWorkflowService.EsEstadoCancelado(subpedido.Estado.Codigo))
+        {
+            var libRes = await _workflowService.LiberarReservaPorCancelacionSubpedidoAsync(
+                subpedido,
+                subpedido.Estado.Codigo,
+                usuarioCambioId,
+                cancellationToken);
+
+            if (!libRes.Exito)
+            {
+                await transaction.RollbackAsync(cancellationToken);
+                return StatusCode(libRes.StatusCode, new { mensaje = libRes.MensajeError });
+            }
+        }
+
         var estadoAnteriorId = subpedido.EstadoId;
         subpedido.EstadoId = input.EstadoNuevoId;
-
-        var usuarioCambioId = input.UsuarioCambioId ?? currentUser.UsuarioId;
+        subpedido.Estado = estadoNuevo;
 
         _context.HistorialPedidos.Add(new HistorialPedido
         {
@@ -318,13 +381,24 @@ public class PedidosEmpresasController : ControllerBase
             EstadoNuevoId = input.EstadoNuevoId,
             UsuarioCambioId = usuarioCambioId,
             Comentario = input.Comentario?.Trim(),
-            FechaCambio = DateTime.UtcNow
+            FechaCambio = ahora
         });
+
+        await _context.SaveChangesAsync(cancellationToken);
+
+        await _workflowService.SincronizarPedidoPadreTrasCambioSubpedidoAsync(
+            subpedido.PedidoId,
+            usuarioCambioId,
+            ahora,
+            cancellationToken);
 
         await _context.SaveChangesAsync(cancellationToken);
         await transaction.CommitAsync(cancellationToken);
 
-        return Ok(subpedido);
+        var actualizado = await ConsultaSubpedidoCompleta()
+            .FirstAsync(pe => pe.PedidoEmpresaId == id, cancellationToken);
+
+        return Ok(PedidosPromocionesHelper.ToSubpedidoDto(actualizado));
     }
 
     internal static void RecalcularTotalesPedido(Pedido pedido)
@@ -351,4 +425,17 @@ public class PedidosEmpresasController : ControllerBase
             2,
             MidpointRounding.AwayFromZero);
     }
+
+    private IQueryable<PedidoEmpresa> ConsultaSubpedidoCompleta() =>
+        _context.PedidosEmpresas
+            .AsNoTracking()
+            .Include(pe => pe.Estado)
+            .Include(pe => pe.Tienda)
+            .Include(pe => pe.PromocionTienda)
+            .Include(pe => pe.Detalles)
+            .Include(pe => pe.HistorialPedidos)
+                .ThenInclude(h => h.EstadoAnterior)
+            .Include(pe => pe.HistorialPedidos)
+                .ThenInclude(h => h.EstadoNuevo)
+            .AsSplitQuery();
 }

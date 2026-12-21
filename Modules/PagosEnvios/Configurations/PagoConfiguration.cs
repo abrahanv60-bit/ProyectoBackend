@@ -66,12 +66,12 @@ public class PagoConfiguration : IEntityTypeConfiguration<Pago>
             .HasDefaultValueSql("CURRENT_TIMESTAMP")
             .IsRequired();
 
-        builder.HasOne<Pedido>()
-            .WithMany()
+        builder.HasOne(p => p.Pedido)
+            .WithMany(ped => ped.Pagos)
             .HasForeignKey(p => p.PedidoId)
             .OnDelete(DeleteBehavior.Restrict);
 
-        builder.HasOne<MetodoPago>()
+        builder.HasOne(p => p.MetodoPago)
             .WithMany()
             .HasForeignKey(p => p.MetodoPagoId)
             .OnDelete(DeleteBehavior.Restrict);

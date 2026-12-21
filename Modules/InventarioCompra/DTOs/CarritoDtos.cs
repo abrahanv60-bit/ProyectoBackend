@@ -17,10 +17,29 @@ public class ActualizarDetalleCarritoDto
     public int Cantidad { get; set; }
 }
 
+public class FusionarCarritoDto
+{
+    [MaxLength(120)]
+    public string? TokenSesion { get; set; }
+}
+
 public record CarritoDetalleResponseDto(
     long CarritoDetalleId,
     long VarianteId,
+    long ProductoId,
+    string NombreProducto,
+    string ProductoSlug,
+    string Sku,
+    decimal PrecioUnitario,
+    decimal? PrecioComparacion,
+    string? ImagenUrl,
+    long TiendaId,
+    string NombreTienda,
+    string TiendaSlug,
     int Cantidad,
+    decimal SubtotalLinea,
+    int StockDisponible,
+    bool Disponible,
     DateTime AgregadoEn);
 
 public record CarritoResponseDto(
@@ -28,6 +47,8 @@ public record CarritoResponseDto(
     long? UsuarioId,
     string? TokenSesion,
     string Estado,
+    int TotalItems,
+    decimal Subtotal,
     DateTime CreadoEn,
     DateTime ActualizadoEn,
     List<CarritoDetalleResponseDto> Detalles);

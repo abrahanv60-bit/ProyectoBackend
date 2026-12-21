@@ -1,5 +1,8 @@
+using System.Text.Json;
 using Backend.Data;
+using Backend.Modules.UsuariosSeguridad.DTOs.Auditorias;
 using Backend.Modules.UsuariosSeguridad.Entities;
+using Backend.Modules.UsuariosSeguridad.Services;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 
@@ -7,6 +10,7 @@ namespace Backend.Modules.UsuariosSeguridad.Controllers;
 
 [ApiController]
 [Route("api/[controller]")]
+[AppAuthorize(SoloAdminPlataforma = true)]
 public class AuditoriasController : ControllerBase
 {
     private readonly AppDbContext _context;
@@ -17,32 +21,56 @@ public class AuditoriasController : ControllerBase
     }
 
     [HttpGet]
-    public async Task<ActionResult<IEnumerable<Auditoria>>> GetAll(
+    public async Task<ActionResult<IEnumerable<AuditoriaResponseDto>>> GetAll(
+        [FromQuery] AuditoriaFiltroDto filtro,
         [FromQuery] string? tabla,
-        [FromQuery] long? usuarioId,
-        [FromQuery] string? accion,
         CancellationToken cancellationToken)
     {
         var query = _context.Auditorias.AsNoTracking();
 
-        if (!string.IsNullOrWhiteSpace(tabla))
-            query = query.Where(a => a.TablaAfectada == tabla);
+        var tablaFiltro = !string.IsNullOrWhiteSpace(filtro.TablaAfectada)
+            ? filtro.TablaAfectada.Trim()
+            : tabla?.Trim();
 
-        if (usuarioId.HasValue)
-            query = query.Where(a => a.UsuarioId == usuarioId.Value);
+        if (!string.IsNullOrWhiteSpace(tablaFiltro))
+            query = query.Where(a => a.TablaAfectada == tablaFiltro);
 
-        if (!string.IsNullOrWhiteSpace(accion))
-            query = query.Where(a => a.Accion == accion);
+        if (filtro.UsuarioId.HasValue)
+            query = query.Where(a => a.UsuarioId == filtro.UsuarioId.Value);
+
+        if (!string.IsNullOrWhiteSpace(filtro.Accion))
+            query = query.Where(a => a.Accion == filtro.Accion.Trim());
+
+        if (filtro.FechaDesde.HasValue)
+        {
+            var desdeUtc = DateTime.SpecifyKind(filtro.FechaDesde.Value, DateTimeKind.Utc);
+            query = query.Where(a => a.FechaEvento >= desdeUtc);
+        }
+
+        if (filtro.FechaHasta.HasValue)
+        {
+            var hastaUtc = DateTime.SpecifyKind(filtro.FechaHasta.Value, DateTimeKind.Utc);
+            query = query.Where(a => a.FechaEvento <= hastaUtc);
+        }
+
+        var pagina = Math.Max(1, filtro.Pagina);
+        var tamanoPagina = Math.Clamp(filtro.TamanoPagina, 1, 200);
+
+        var total = await query.CountAsync(cancellationToken);
+        Response.Headers["X-Total-Count"] = total.ToString();
 
         var auditorias = await query
             .OrderByDescending(a => a.FechaEvento)
+            .ThenByDescending(a => a.AuditoriaId)
+            .Skip((pagina - 1) * tamanoPagina)
+            .Take(tamanoPagina)
             .ToListAsync(cancellationToken);
 
-        return Ok(auditorias);
+        return Ok(auditorias.Select(ToDto));
     }
 
     [HttpGet("{id:long}")]
-    public async Task<ActionResult<Auditoria>> GetById(long id, CancellationToken cancellationToken)
+    public async Task<ActionResult<AuditoriaResponseDto>> GetById(long id, CancellationToken cancellationToken)
     {
         var auditoria = await _context.Auditorias
             .AsNoTracking()
@@ -51,11 +79,13 @@ public class AuditoriasController : ControllerBase
         if (auditoria is null)
             return NotFound(new { mensaje = $"Registro de auditoría con ID {id} no encontrado." });
 
-        return Ok(auditoria);
+        return Ok(ToDto(auditoria));
     }
 
     [HttpPost]
-    public async Task<ActionResult<Auditoria>> Create([FromBody] Auditoria input, CancellationToken cancellationToken)
+    public async Task<ActionResult<AuditoriaResponseDto>> Create(
+        [FromBody] CrearAuditoriaDto input,
+        CancellationToken cancellationToken)
     {
         if (input.UsuarioId.HasValue)
         {
@@ -66,21 +96,58 @@ public class AuditoriasController : ControllerBase
                 return NotFound(new { mensaje = $"Usuario con ID {input.UsuarioId.Value} no encontrado." });
         }
 
-        var ipOrigen = input.IpOrigen ?? HttpContext.Connection.RemoteIpAddress?.ToString();
+        var datosAnteriores = string.IsNullOrWhiteSpace(input.DatosAnteriores)
+            ? null
+            : input.DatosAnteriores.Trim();
+
+        if (datosAnteriores is not null)
+        {
+            try
+            {
+                using var _ = JsonDocument.Parse(datosAnteriores);
+            }
+            catch (JsonException)
+            {
+                return BadRequest(new { mensaje = "El campo DatosAnteriores debe contener un JSON válido." });
+            }
+        }
+
+        var datosNuevos = string.IsNullOrWhiteSpace(input.DatosNuevos)
+            ? null
+            : input.DatosNuevos.Trim();
+
+        if (datosNuevos is not null)
+        {
+            try
+            {
+                using var _ = JsonDocument.Parse(datosNuevos);
+            }
+            catch (JsonException)
+            {
+                return BadRequest(new { mensaje = "El campo DatosNuevos debe contener un JSON válido." });
+            }
+        }
+
+        var ipOrigen = string.IsNullOrWhiteSpace(input.IpOrigen)
+            ? HttpContext.Connection.RemoteIpAddress?.ToString()
+            : input.IpOrigen.Trim();
 
         var headerUserAgent = Request.Headers.UserAgent.ToString();
-        var userAgent = input.UserAgent ?? (string.IsNullOrWhiteSpace(headerUserAgent) ? null : headerUserAgent);
+        var userAgent = !string.IsNullOrWhiteSpace(input.UserAgent)
+            ? input.UserAgent.Trim()
+            : (string.IsNullOrWhiteSpace(headerUserAgent) ? null : headerUserAgent);
+
         if (userAgent is not null && userAgent.Length > 255)
             userAgent = userAgent[..255];
 
         var auditoria = new Auditoria
         {
             UsuarioId = input.UsuarioId,
-            TablaAfectada = input.TablaAfectada,
-            RegistroId = input.RegistroId,
-            Accion = input.Accion,
-            DatosAnteriores = input.DatosAnteriores,
-            DatosNuevos = input.DatosNuevos,
+            TablaAfectada = input.TablaAfectada.Trim(),
+            RegistroId = input.RegistroId.Trim(),
+            Accion = input.Accion.Trim().ToUpperInvariant(),
+            DatosAnteriores = datosAnteriores,
+            DatosNuevos = datosNuevos,
             IpOrigen = ipOrigen,
             UserAgent = userAgent,
             FechaEvento = DateTime.UtcNow
@@ -89,6 +156,20 @@ public class AuditoriasController : ControllerBase
         _context.Auditorias.Add(auditoria);
         await _context.SaveChangesAsync(cancellationToken);
 
-        return CreatedAtAction(nameof(GetById), new { id = auditoria.AuditoriaId }, auditoria);
+        return CreatedAtAction(nameof(GetById), new { id = auditoria.AuditoriaId }, ToDto(auditoria));
     }
+
+    private static AuditoriaResponseDto ToDto(Auditoria a) => new()
+    {
+        AuditoriaId = a.AuditoriaId,
+        UsuarioId = a.UsuarioId,
+        TablaAfectada = a.TablaAfectada,
+        RegistroId = a.RegistroId,
+        Accion = a.Accion,
+        DatosAnteriores = a.DatosAnteriores,
+        DatosNuevos = a.DatosNuevos,
+        IpOrigen = a.IpOrigen,
+        UserAgent = a.UserAgent,
+        FechaEvento = a.FechaEvento
+    };
 }

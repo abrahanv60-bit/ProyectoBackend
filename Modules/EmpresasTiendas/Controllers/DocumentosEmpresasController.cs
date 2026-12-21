@@ -1,13 +1,15 @@
+using Backend.Data;
+using Backend.Modules.EmpresasTiendas.DTOs.DocumentosEmpresas;
+using Backend.Modules.EmpresasTiendas.Entities;
+using Backend.Modules.UsuariosSeguridad.Services;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
-using Backend.Data;
-using Backend.Modules.EmpresasTiendas.Entities;
-using Backend.Modules.EmpresasTiendas.DTOs.DocumentosEmpresas;
 
 namespace Backend.Modules.EmpresasTiendas.Controllers;
 
 [ApiController]
 [Route("api/empresas/{empresaId:long}/documentos")]
+[AppAuthorize]
 public class DocumentosEmpresasController : ControllerBase
 {
     private readonly AppDbContext _context;
@@ -18,53 +20,80 @@ public class DocumentosEmpresasController : ControllerBase
     }
 
     [HttpGet]
-    public async Task<ActionResult<IEnumerable<DocumentoEmpresaResponseDto>>> GetAll(long empresaId)
+    public async Task<ActionResult<IEnumerable<DocumentoEmpresaResponseDto>>> GetAll(
+        long empresaId,
+        CancellationToken cancellationToken)
     {
-        if (!await _context.Empresas.AnyAsync(e => e.EmpresaId == empresaId))
-            return NotFound($"No existe la empresa {empresaId}.");
+        var currentUser = HttpContext.GetAuthUser()!;
+        if (!currentUser.PuedeGestionarEmpresa(empresaId))
+            return AuthHelper.ForbiddenResult("No tienes permiso para consultar los documentos de esta empresa.");
+
+        if (!await _context.Empresas.AnyAsync(e => e.EmpresaId == empresaId, cancellationToken))
+            return NotFound(new { mensaje = $"No existe la empresa {empresaId}." });
 
         var documentos = await _context.DocumentosEmpresas
+            .AsNoTracking()
             .Where(d => d.EmpresaId == empresaId)
             .Select(d => ToDto(d))
-            .ToListAsync();
+            .ToListAsync(cancellationToken);
 
         return Ok(documentos);
     }
 
     [HttpPost]
-    public async Task<ActionResult<DocumentoEmpresaResponseDto>> Upload(long empresaId, DocumentoEmpresaCreateDto dto)
+    public async Task<ActionResult<DocumentoEmpresaResponseDto>> Upload(
+        long empresaId,
+        DocumentoEmpresaCreateDto dto,
+        CancellationToken cancellationToken)
     {
-        if (!await _context.Empresas.AnyAsync(e => e.EmpresaId == empresaId))
-            return NotFound($"No existe la empresa {empresaId}.");
+        var currentUser = HttpContext.GetAuthUser()!;
+        if (!currentUser.PuedeGestionarEmpresa(empresaId))
+            return AuthHelper.ForbiddenResult("No tienes permiso para subir documentos en esta empresa.");
+
+        if (!await _context.Empresas.AnyAsync(e => e.EmpresaId == empresaId, cancellationToken))
+            return NotFound(new { mensaje = $"No existe la empresa {empresaId}." });
 
         var documento = new DocumentoEmpresa
         {
             EmpresaId = empresaId,
             TipoDocumento = dto.TipoDocumento,
             UrlArchivo = dto.UrlArchivo
-            // EstadoRevision queda en 'PENDIENTE' por defecto
         };
 
         _context.DocumentosEmpresas.Add(documento);
-        await _context.SaveChangesAsync();
+        await _context.SaveChangesAsync(cancellationToken);
 
         return Ok(ToDto(documento));
     }
 
-    // Flujo de revisión (lo usará el panel de admin general)
     [HttpPatch("{documentoId:long}/revision")]
-    public async Task<IActionResult> Revisar(long empresaId, long documentoId, DocumentoEmpresaRevisionDto dto)
+    [AppAuthorize(SoloAdminPlataforma = true)]
+    public async Task<IActionResult> Revisar(
+        long empresaId,
+        long documentoId,
+        DocumentoEmpresaRevisionDto dto,
+        CancellationToken cancellationToken)
     {
-        var documento = await _context.DocumentosEmpresas
-            .FirstOrDefaultAsync(d => d.DocumentoId == documentoId && d.EmpresaId == empresaId);
+        if (!await _context.Empresas.AnyAsync(e => e.EmpresaId == empresaId, cancellationToken))
+            return NotFound(new { mensaje = $"No existe la empresa {empresaId}." });
 
-        if (documento is null) return NotFound();
+        var documento = await _context.DocumentosEmpresas
+            .FirstOrDefaultAsync(
+                d => d.DocumentoId == documentoId && d.EmpresaId == empresaId,
+                cancellationToken);
+
+        if (documento is null)
+            return NotFound(new { mensaje = $"Documento {documentoId} no encontrado en la empresa {empresaId}." });
+
+        var currentUser = HttpContext.GetAuthUser()!;
+        if (!await _context.Usuarios.AnyAsync(u => u.UsuarioId == currentUser.UsuarioId, cancellationToken))
+            return NotFound(new { mensaje = $"Usuario revisor {currentUser.UsuarioId} no encontrado." });
 
         documento.EstadoRevision = dto.EstadoRevision;
         documento.Observaciones = dto.Observaciones;
-        documento.RevisadoPor = dto.RevisadoPor;
+        documento.RevisadoPor = currentUser.UsuarioId;
 
-        await _context.SaveChangesAsync();
+        await _context.SaveChangesAsync(cancellationToken);
 
         return Ok(ToDto(documento));
     }

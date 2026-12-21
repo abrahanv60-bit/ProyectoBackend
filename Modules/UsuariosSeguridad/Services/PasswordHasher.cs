@@ -1,9 +1,9 @@
 using System.Security.Cryptography;
 using System.Text;
 
-namespace Backend.Modules.PedidosPromociones.Services;
+namespace Backend.Modules.UsuariosSeguridad.Services;
 
-internal static class PedidosPasswordHasher
+public static class PasswordHasher
 {
     private const string Prefix = "PBKDF2";
     private const int SaltSize = 16;
@@ -57,7 +57,7 @@ internal static class PedidosPasswordHasher
             }
         }
 
-        // Compatibilidad con SHA-256 hex (64 caracteres) si algún usuario fue creado externamente así
+        // Compatibilidad con SHA-256 hex (64 caracteres) si algún usuario fue sembrado así
         if (storedHash.Length == 64 && IsHex(storedHash))
         {
             var shaBytes = SHA256.HashData(Encoding.UTF8.GetBytes(password));
@@ -78,6 +78,7 @@ internal static class PedidosPasswordHasher
             if (!isHexChar)
                 return false;
         }
+
         return true;
     }
 

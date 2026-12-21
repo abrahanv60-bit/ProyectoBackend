@@ -1,15 +1,34 @@
+using System.ComponentModel.DataAnnotations;
 using System.Security.Claims;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
-using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.Options;
 
-namespace Backend.Modules.PedidosPromociones.Services;
+namespace Backend.Modules.UsuariosSeguridad.Services;
 
-public sealed class PedidosAuthUser
+public sealed class JwtOptions
 {
-    private static readonly HashSet<string> AdminRoleNames = new(StringComparer.OrdinalIgnoreCase)
+    public const string SectionName = "Jwt";
+
+    [Required]
+    [MinLength(32, ErrorMessage = "Jwt:Key debe tener al menos 32 caracteres.")]
+    public string Key { get; set; } = string.Empty;
+
+    [Required]
+    public string Issuer { get; set; } = string.Empty;
+
+    [Required]
+    public string Audience { get; set; } = string.Empty;
+
+    [Range(1, 43200)]
+    public int ExpirationMinutes { get; set; } = 480;
+}
+
+public sealed class AuthUser
+{
+    private static readonly HashSet<string> PlatformAdminRoleNames = new(StringComparer.OrdinalIgnoreCase)
     {
         "ADMIN",
         "ADMINISTRADOR",
@@ -22,14 +41,29 @@ public sealed class PedidosAuthUser
     public long UsuarioId { get; init; }
     public string Email { get; init; } = string.Empty;
     public string NombreCompleto { get; init; } = string.Empty;
-    public IReadOnlyList<string> Roles { get; init; } = [];
+
+    /// <summary>Roles asignados exclusivamente con ámbito PLATAFORMA.</summary>
+    public IReadOnlyList<string> RolesPlataforma { get; init; } = [];
+
+    /// <summary>Roles asignados exclusivamente con ámbito EMPRESA en empresas activas.</summary>
+    public IReadOnlyList<string> RolesEmpresa { get; init; } = [];
+
     public IReadOnlySet<long> EmpresasIds { get; init; } = new HashSet<long>();
     public IReadOnlySet<long> TiendasIds { get; init; } = new HashSet<long>();
 
-    public bool EsAdmin => Roles.Any(r => AdminRoleNames.Contains(r));
+    /// <summary>Solo un rol de ámbito PLATAFORMA otorga privilegios administrativos globales.</summary>
+    public bool EsAdminPlataforma => RolesPlataforma.Any(r => PlatformAdminRoleNames.Contains(r));
 
-    public bool TieneAlgunRol(IEnumerable<string> rolesRequeridos) =>
-        rolesRequeridos.Any(req => Roles.Any(r => string.Equals(r, req, StringComparison.OrdinalIgnoreCase)));
+    public bool EsVendedor => EmpresasIds.Count > 0;
+
+    public bool TieneAlgunRolPlataforma(IEnumerable<string> rolesRequeridos) =>
+        rolesRequeridos.Any(req => RolesPlataforma.Any(r => string.Equals(r, req, StringComparison.OrdinalIgnoreCase)));
+
+    public bool PuedeGestionarEmpresa(long empresaId) =>
+        EsAdminPlataforma || EmpresasIds.Contains(empresaId);
+
+    public bool PuedeGestionarTienda(long tiendaId) =>
+        EsAdminPlataforma || TiendasIds.Contains(tiendaId);
 
     public ClaimsPrincipal ToClaimsPrincipal()
     {
@@ -40,8 +74,11 @@ public sealed class PedidosAuthUser
             new(ClaimTypes.Name, NombreCompleto)
         };
 
-        foreach (var role in Roles)
+        foreach (var role in RolesPlataforma)
             claims.Add(new Claim(ClaimTypes.Role, role));
+
+        foreach (var companyRole in RolesEmpresa)
+            claims.Add(new Claim("rol_empresa", companyRole));
 
         foreach (var empresaId in EmpresasIds)
             claims.Add(new Claim("empresa_id", empresaId.ToString()));
@@ -49,20 +86,15 @@ public sealed class PedidosAuthUser
         foreach (var tiendaId in TiendasIds)
             claims.Add(new Claim("tienda_id", tiendaId.ToString()));
 
-        var identity = new ClaimsIdentity(claims, "PedidosBearer");
+        var identity = new ClaimsIdentity(claims, "AppBearer");
         return new ClaimsPrincipal(identity);
     }
 }
 
-internal static class PedidosJwtService
+public sealed class JwtTokenService
 {
-    private const string DefaultSecretKey = "PedidosPromociones_JwtSecret_2026_ClaveSegura_Minimo32Bytes!";
-    private const string DefaultIssuer = "Backend.PedidosPromociones";
-    private const string DefaultAudience = "Backend.PedidosPromociones";
-    private const int DefaultExpirationMinutes = 480;
-
-    private static readonly byte[] EncodedHeader =
-        Encoding.UTF8.GetBytes(Base64UrlEncode("""{"alg":"HS256","typ":"JWT"}"""u8));
+    private static readonly string HeaderB64 =
+        Base64UrlEncode("""{"alg":"HS256","typ":"JWT"}"""u8);
 
     private static readonly JsonSerializerOptions JsonOptions = new()
     {
@@ -70,48 +102,65 @@ internal static class PedidosJwtService
         DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull
     };
 
-    public static (string Token, DateTime ExpiraEnUtc) GenerarToken(
-        IConfiguration? configuration,
+    private readonly byte[] _keyBytes;
+    private readonly string _issuer;
+    private readonly string _audience;
+    private readonly int _expirationMinutes;
+
+    public JwtTokenService(IOptions<JwtOptions> options)
+    {
+        var opts = options.Value;
+        if (string.IsNullOrWhiteSpace(opts.Key) || Encoding.UTF8.GetByteCount(opts.Key) < 32)
+            throw new InvalidOperationException("La configuración 'Jwt:Key' es obligatoria y debe tener al menos 32 bytes.");
+
+        if (string.IsNullOrWhiteSpace(opts.Issuer) || string.IsNullOrWhiteSpace(opts.Audience))
+            throw new InvalidOperationException("Las configuraciones 'Jwt:Issuer' y 'Jwt:Audience' son obligatorias.");
+
+        _keyBytes = Encoding.UTF8.GetBytes(opts.Key);
+        _issuer = opts.Issuer;
+        _audience = opts.Audience;
+        _expirationMinutes = opts.ExpirationMinutes > 0 ? opts.ExpirationMinutes : 480;
+    }
+
+    public (string Token, DateTime ExpiraEnUtc) GenerarToken(
         long usuarioId,
         string email,
         string nombreCompleto,
-        IEnumerable<string> roles,
+        IEnumerable<string> rolesPlataforma,
+        IEnumerable<string> rolesEmpresa,
         IEnumerable<long> empresasIds,
         IEnumerable<long> tiendasIds)
     {
-        var (keyBytes, issuer, audience, expirationMinutes) = LeerOpciones(configuration);
         var ahora = DateTimeOffset.UtcNow;
-        var expira = ahora.AddMinutes(expirationMinutes);
+        var expira = ahora.AddMinutes(_expirationMinutes);
 
         var payload = new JwtPayload
         {
             Sub = usuarioId.ToString(),
             Email = email,
             Name = nombreCompleto,
-            Roles = roles.Distinct(StringComparer.OrdinalIgnoreCase).ToList(),
+            RolesPlataforma = rolesPlataforma.Distinct(StringComparer.OrdinalIgnoreCase).ToList(),
+            RolesEmpresa = rolesEmpresa.Distinct(StringComparer.OrdinalIgnoreCase).ToList(),
             EmpresasIds = empresasIds.Distinct().ToList(),
             TiendasIds = tiendasIds.Distinct().ToList(),
-            Iss = issuer,
-            Aud = audience,
+            Iss = _issuer,
+            Aud = _audience,
             Iat = ahora.ToUnixTimeSeconds(),
             Exp = expira.ToUnixTimeSeconds()
         };
 
         var payloadJson = JsonSerializer.SerializeToUtf8Bytes(payload, JsonOptions);
-        var headerB64 = Encoding.ASCII.GetString(EncodedHeader);
         var payloadB64 = Base64UrlEncode(payloadJson);
-        var signingInput = $"{headerB64}.{payloadB64}";
+        var signingInput = $"{HeaderB64}.{payloadB64}";
 
-        using var hmac = new HMACSHA256(keyBytes);
+        using var hmac = new HMACSHA256(_keyBytes);
         var signature = hmac.ComputeHash(Encoding.UTF8.GetBytes(signingInput));
         var signatureB64 = Base64UrlEncode(signature);
 
         return ($"{signingInput}.{signatureB64}", expira.UtcDateTime);
     }
 
-    public static (bool Valido, string? Error, long UsuarioId) ValidarToken(
-        IConfiguration? configuration,
-        string token)
+    public (bool Valido, string? Error, long UsuarioId) ValidarToken(string token)
     {
         if (string.IsNullOrWhiteSpace(token))
             return (false, "El token está vacío.", 0);
@@ -119,8 +168,6 @@ internal static class PedidosJwtService
         var parts = token.Split('.');
         if (parts.Length != 3)
             return (false, "Formato de token JWT inválido.", 0);
-
-        var (keyBytes, issuer, audience, _) = LeerOpciones(configuration);
 
         try
         {
@@ -133,7 +180,7 @@ internal static class PedidosJwtService
             }
 
             var signingInput = $"{parts[0]}.{parts[1]}";
-            using var hmac = new HMACSHA256(keyBytes);
+            using var hmac = new HMACSHA256(_keyBytes);
             var expectedSig = hmac.ComputeHash(Encoding.UTF8.GetBytes(signingInput));
             var actualSig = Base64UrlDecode(parts[2]);
 
@@ -149,8 +196,8 @@ internal static class PedidosJwtService
             if (payload.Exp <= ahoraUnix)
                 return (false, "El token ha expirado.", 0);
 
-            if (!string.Equals(payload.Iss, issuer, StringComparison.Ordinal)
-                || !string.Equals(payload.Aud, audience, StringComparison.Ordinal))
+            if (!string.Equals(payload.Iss, _issuer, StringComparison.Ordinal)
+                || !string.Equals(payload.Aud, _audience, StringComparison.Ordinal))
             {
                 return (false, "Emisor o audiencia del token inválidos.", 0);
             }
@@ -166,40 +213,11 @@ internal static class PedidosJwtService
         }
     }
 
-    private static (byte[] KeyBytes, string Issuer, string Audience, int ExpirationMinutes) LeerOpciones(
-        IConfiguration? configuration)
-    {
-        var key = configuration?["PedidosPromociones:Jwt:Key"]
-            ?? configuration?["Jwt:Key"]
-            ?? DefaultSecretKey;
-
-        if (Encoding.UTF8.GetByteCount(key) < 32)
-            key = key.PadRight(32, '_');
-
-        var issuer = configuration?["PedidosPromociones:Jwt:Issuer"]
-            ?? configuration?["Jwt:Issuer"]
-            ?? DefaultIssuer;
-
-        var audience = configuration?["PedidosPromociones:Jwt:Audience"]
-            ?? configuration?["Jwt:Audience"]
-            ?? DefaultAudience;
-
-        var expStr = configuration?["PedidosPromociones:Jwt:ExpirationMinutes"]
-            ?? configuration?["Jwt:ExpirationMinutes"];
-        var expMinutes = int.TryParse(expStr, out var parsed) && parsed > 0
-            ? parsed
-            : DefaultExpirationMinutes;
-
-        return (Encoding.UTF8.GetBytes(key), issuer, audience, expMinutes);
-    }
-
-    private static string Base64UrlEncode(ReadOnlySpan<byte> bytes)
-    {
-        return Convert.ToBase64String(bytes)
+    private static string Base64UrlEncode(ReadOnlySpan<byte> bytes) =>
+        Convert.ToBase64String(bytes)
             .TrimEnd('=')
             .Replace('+', '-')
             .Replace('/', '_');
-    }
 
     private static byte[] Base64UrlDecode(string input)
     {
@@ -217,7 +235,8 @@ internal static class PedidosJwtService
         public string Sub { get; set; } = string.Empty;
         public string Email { get; set; } = string.Empty;
         public string Name { get; set; } = string.Empty;
-        public List<string> Roles { get; set; } = [];
+        public List<string> RolesPlataforma { get; set; } = [];
+        public List<string> RolesEmpresa { get; set; } = [];
         public List<long> EmpresasIds { get; set; } = [];
         public List<long> TiendasIds { get; set; } = [];
         public string Iss { get; set; } = string.Empty;

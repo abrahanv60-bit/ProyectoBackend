@@ -8,4 +8,19 @@ public class AgregarDeseoDto
     public long VarianteId { get; set; }
 }
 
-public record ListaDeseoResponseDto(long ListaDeseoId, long VarianteId, DateTime CreadoEn);
+public record ListaDeseoResponseDto(
+    long ListaDeseoId,
+    long VarianteId,
+    long ProductoId,
+    string NombreProducto,
+    string ProductoSlug,
+    string Sku,
+    decimal Precio,
+    decimal? PrecioComparacion,
+    string? ImagenUrl,
+    long TiendaId,
+    string NombreTienda,
+    string TiendaSlug,
+    int StockDisponible,
+    bool Disponible,
+    DateTime CreadoEn);

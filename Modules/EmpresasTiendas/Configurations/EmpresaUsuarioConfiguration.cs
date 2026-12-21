@@ -36,7 +36,8 @@ public class EmpresaUsuarioConfiguration : IEntityTypeConfiguration<EmpresaUsuar
         builder.Property(eu => eu.Activo)
             .HasColumnName("activo")
             .IsRequired()
-            .HasDefaultValue(true);
+            .HasDefaultValue(true)
+            .HasSentinel(true);
 
         builder.Property(eu => eu.CreadoEn)
             .HasColumnName("creado_en")

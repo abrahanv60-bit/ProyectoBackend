@@ -60,7 +60,8 @@ public class ProductoVarianteConfiguration : IEntityTypeConfiguration<ProductoVa
         builder.Property(x => x.Activa)
             .HasColumnName("activa")
             .IsRequired()
-            .HasDefaultValue(true);
+            .HasDefaultValue(true)
+            .HasSentinel(true);
 
         builder.HasOne(x => x.Producto)
             .WithMany(p => p.Variantes)

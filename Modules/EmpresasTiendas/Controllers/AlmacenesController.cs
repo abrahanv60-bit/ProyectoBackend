@@ -1,13 +1,15 @@
+using Backend.Data;
+using Backend.Modules.EmpresasTiendas.DTOs.Almacenes;
+using Backend.Modules.EmpresasTiendas.Entities;
+using Backend.Modules.UsuariosSeguridad.Services;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
-using Backend.Data;
-using Backend.Modules.EmpresasTiendas.Entities;
-using Backend.Modules.EmpresasTiendas.DTOs.Almacenes;
 
 namespace Backend.Modules.EmpresasTiendas.Controllers;
 
 [ApiController]
 [Route("api/empresas/{empresaId:long}/almacenes")]
+[AppAuthorize]
 public class AlmacenesController : ControllerBase
 {
     private readonly AppDbContext _context;
@@ -18,24 +20,39 @@ public class AlmacenesController : ControllerBase
     }
 
     [HttpGet]
-    public async Task<ActionResult<IEnumerable<AlmacenResponseDto>>> GetAll(long empresaId)
+    public async Task<ActionResult<IEnumerable<AlmacenResponseDto>>> GetAll(
+        long empresaId,
+        CancellationToken cancellationToken)
     {
-        if (!await _context.Empresas.AnyAsync(e => e.EmpresaId == empresaId))
-            return NotFound($"No existe la empresa {empresaId}.");
+        var currentUser = HttpContext.GetAuthUser()!;
+        if (!currentUser.PuedeGestionarEmpresa(empresaId))
+            return AuthHelper.ForbiddenResult("No tienes permiso para consultar los almacenes de esta empresa.");
+
+        if (!await _context.Empresas.AnyAsync(e => e.EmpresaId == empresaId, cancellationToken))
+            return NotFound(new { mensaje = $"No existe la empresa {empresaId}." });
 
         var almacenes = await _context.Almacenes
+            .AsNoTracking()
             .Where(a => a.EmpresaId == empresaId)
             .Select(a => ToDto(a))
-            .ToListAsync();
+            .ToListAsync(cancellationToken);
 
         return Ok(almacenes);
     }
 
     [HttpGet("{almacenId:long}")]
-    public async Task<ActionResult<AlmacenResponseDto>> GetById(long empresaId, long almacenId)
+    public async Task<ActionResult<AlmacenResponseDto>> GetById(
+        long empresaId,
+        long almacenId,
+        CancellationToken cancellationToken)
     {
+        var currentUser = HttpContext.GetAuthUser()!;
+        if (!currentUser.PuedeGestionarEmpresa(empresaId))
+            return AuthHelper.ForbiddenResult("No tienes permiso para consultar los almacenes de esta empresa.");
+
         var almacen = await _context.Almacenes
-            .FirstOrDefaultAsync(a => a.AlmacenId == almacenId && a.EmpresaId == empresaId);
+            .AsNoTracking()
+            .FirstOrDefaultAsync(a => a.AlmacenId == almacenId && a.EmpresaId == empresaId, cancellationToken);
 
         if (almacen is null) return NotFound();
 
@@ -43,26 +60,35 @@ public class AlmacenesController : ControllerBase
     }
 
     [HttpPost]
-    public async Task<ActionResult<AlmacenResponseDto>> Create(long empresaId, AlmacenCreateDto dto)
+    public async Task<ActionResult<AlmacenResponseDto>> Create(
+        long empresaId,
+        AlmacenCreateDto dto,
+        CancellationToken cancellationToken)
     {
-        if (!await _context.Empresas.AnyAsync(e => e.EmpresaId == empresaId))
-            return NotFound($"No existe la empresa {empresaId}.");
+        var currentUser = HttpContext.GetAuthUser()!;
+        if (!currentUser.PuedeGestionarEmpresa(empresaId))
+            return AuthHelper.ForbiddenResult("No tienes permiso para crear almacenes en esta empresa.");
 
-        // Si viene sucursalId, validar que pertenezca a la misma empresa (evita mezclar tenants)
+        if (!await _context.Empresas.AnyAsync(e => e.EmpresaId == empresaId, cancellationToken))
+            return NotFound(new { mensaje = $"No existe la empresa {empresaId}." });
+
+        if (!await _context.Direcciones.AnyAsync(d => d.DireccionId == dto.DireccionId, cancellationToken))
+            return NotFound(new { mensaje = $"No existe la dirección {dto.DireccionId}." });
+
         if (dto.SucursalId is not null)
         {
             var sucursalValida = await _context.Sucursales
-                .AnyAsync(s => s.SucursalId == dto.SucursalId && s.EmpresaId == empresaId);
+                .AnyAsync(s => s.SucursalId == dto.SucursalId && s.EmpresaId == empresaId, cancellationToken);
 
             if (!sucursalValida)
-                return BadRequest("La sucursal indicada no pertenece a esta empresa.");
+                return BadRequest(new { mensaje = "La sucursal indicada no pertenece a esta empresa." });
         }
 
         var codigoRepetido = await _context.Almacenes
-            .AnyAsync(a => a.EmpresaId == empresaId && a.CodigoAlmacen == dto.CodigoAlmacen);
+            .AnyAsync(a => a.EmpresaId == empresaId && a.CodigoAlmacen == dto.CodigoAlmacen, cancellationToken);
 
         if (codigoRepetido)
-            return Conflict($"Ya existe un almacén con el código '{dto.CodigoAlmacen}' en esta empresa.");
+            return Conflict(new { mensaje = $"Ya existe un almacén con el código '{dto.CodigoAlmacen}' en esta empresa." });
 
         var almacen = new Almacen
         {
@@ -74,23 +100,31 @@ public class AlmacenesController : ControllerBase
         };
 
         _context.Almacenes.Add(almacen);
-        await _context.SaveChangesAsync();
+        await _context.SaveChangesAsync(cancellationToken);
 
         return CreatedAtAction(nameof(GetById), new { empresaId, almacenId = almacen.AlmacenId }, ToDto(almacen));
     }
 
     [HttpPut("{almacenId:long}")]
-    public async Task<IActionResult> Update(long empresaId, long almacenId, AlmacenUpdateDto dto)
+    public async Task<IActionResult> Update(
+        long empresaId,
+        long almacenId,
+        AlmacenUpdateDto dto,
+        CancellationToken cancellationToken)
     {
+        var currentUser = HttpContext.GetAuthUser()!;
+        if (!currentUser.PuedeGestionarEmpresa(empresaId))
+            return AuthHelper.ForbiddenResult("No tienes permiso para modificar los almacenes de esta empresa.");
+
         var almacen = await _context.Almacenes
-            .FirstOrDefaultAsync(a => a.AlmacenId == almacenId && a.EmpresaId == empresaId);
+            .FirstOrDefaultAsync(a => a.AlmacenId == almacenId && a.EmpresaId == empresaId, cancellationToken);
 
         if (almacen is null) return NotFound();
 
         almacen.Nombre = dto.Nombre;
         almacen.Activo = dto.Activo;
 
-        await _context.SaveChangesAsync();
+        await _context.SaveChangesAsync(cancellationToken);
         return NoContent();
     }
 

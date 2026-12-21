@@ -3,11 +3,13 @@ using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 using Backend.Modules.Catalogo.DTOs;
 using Backend.Modules.Catalogo.Entities;
+using Backend.Modules.UsuariosSeguridad.Services;
 
 namespace Backend.Modules.Catalogo.Controllers;
 
 [ApiController]
 [Route("api/variantes-atributos")]
+[AppAuthorize]
 public class VariantesAtributosController : ControllerBase
 {
     private readonly AppDbContext _context;
@@ -18,6 +20,7 @@ public class VariantesAtributosController : ControllerBase
     }
 
     [HttpGet]
+    [AppAllowAnonymous]
     public async Task<ActionResult<IEnumerable<VarianteAtributoResponseDto>>> GetAll(
         [FromQuery] long? varianteId,
         [FromQuery] int? atributoId,
@@ -49,6 +52,7 @@ public class VariantesAtributosController : ControllerBase
     }
 
     [HttpGet("{varianteId:long}/{atributoId:int}")]
+    [AppAllowAnonymous]
     public async Task<ActionResult<VarianteAtributoResponseDto>> GetById(
         long varianteId,
         int atributoId,
@@ -84,11 +88,12 @@ public class VariantesAtributosController : ControllerBase
         [FromBody] VarianteAtributoCreateDto input,
         CancellationToken cancellationToken)
     {
-        var varianteExiste = await _context.ProductosVariantes
-            .AnyAsync(v => v.VarianteId == input.VarianteId, cancellationToken);
-
-        if (!varianteExiste)
+        var varianteTiendaId = await ObtenerTiendaDeVarianteAsync(input.VarianteId, cancellationToken);
+        if (!varianteTiendaId.HasValue)
             return NotFound(new { mensaje = $"Variante con ID {input.VarianteId} no encontrada." });
+
+        if (!HttpContext.GetAuthUser()!.PuedeGestionarTienda(varianteTiendaId.Value))
+            return AuthHelper.ForbiddenResult("No tienes permiso para asignar atributos a variantes de otra tienda.");
 
         var atributo = await _context.Atributos
             .FirstOrDefaultAsync(a => a.AtributoId == input.AtributoId, cancellationToken);
@@ -132,6 +137,13 @@ public class VariantesAtributosController : ControllerBase
         [FromBody] VarianteAtributoUpdateDto input,
         CancellationToken cancellationToken)
     {
+        var varianteTiendaId = await ObtenerTiendaDeVarianteAsync(varianteId, cancellationToken);
+        if (!varianteTiendaId.HasValue)
+            return NotFound(new { mensaje = $"Variante con ID {varianteId} no encontrada." });
+
+        if (!HttpContext.GetAuthUser()!.PuedeGestionarTienda(varianteTiendaId.Value))
+            return AuthHelper.ForbiddenResult("No tienes permiso para modificar atributos de variantes de otra tienda.");
+
         var valor = await _context.VariantesAtributos
             .Include(va => va.Atributo)
             .FirstOrDefaultAsync(
@@ -158,6 +170,13 @@ public class VariantesAtributosController : ControllerBase
         int atributoId,
         CancellationToken cancellationToken)
     {
+        var varianteTiendaId = await ObtenerTiendaDeVarianteAsync(varianteId, cancellationToken);
+        if (!varianteTiendaId.HasValue)
+            return NotFound(new { mensaje = $"Variante con ID {varianteId} no encontrada." });
+
+        if (!HttpContext.GetAuthUser()!.PuedeGestionarTienda(varianteTiendaId.Value))
+            return AuthHelper.ForbiddenResult("No tienes permiso para eliminar atributos de variantes de otra tienda.");
+
         var valor = await _context.VariantesAtributos
             .FirstOrDefaultAsync(
                 va => va.VarianteId == varianteId && va.AtributoId == atributoId,
@@ -176,6 +195,13 @@ public class VariantesAtributosController : ControllerBase
 
         return NoContent();
     }
+
+    private Task<long?> ObtenerTiendaDeVarianteAsync(long varianteId, CancellationToken cancellationToken) =>
+        _context.ProductosVariantes
+            .AsNoTracking()
+            .Where(v => v.VarianteId == varianteId)
+            .Select(v => (long?)v.Producto.TiendaId)
+            .FirstOrDefaultAsync(cancellationToken);
 
     private static VarianteAtributoResponseDto ToDto(VariantesAtributo va, Atributo atributo) => new()
     {

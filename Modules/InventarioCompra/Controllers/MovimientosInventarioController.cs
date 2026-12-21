@@ -1,7 +1,7 @@
 using Backend.Data;
 using Backend.Modules.InventarioCompra.DTOs;
 using Backend.Modules.InventarioCompra.Entities;
-using Backend.Modules.PedidosPromociones.Services;
+using Backend.Modules.UsuariosSeguridad.Services;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 
@@ -9,7 +9,7 @@ namespace Backend.Modules.InventarioCompra.Controllers;
 
 [ApiController]
 [Route("api/movimientos-inventario")]
-[PedidosAuthorize]
+[AppAuthorize]
 public class MovimientosInventarioController : ControllerBase
 {
     private readonly AppDbContext _context;
@@ -49,6 +49,7 @@ public class MovimientosInventarioController : ControllerBase
             "SALIDA" => (-dto.Cantidad, 0),
             "RESERVA" => (-dto.Cantidad, dto.Cantidad),
             "LIBERACION" => (dto.Cantidad, -dto.Cantidad),
+            "DESPACHO" => (0, -dto.Cantidad),
             _ => (dto.Cantidad, 0) // ENTRADA, AJUSTE, DEVOLUCION
         };
 
@@ -74,7 +75,7 @@ public class MovimientosInventarioController : ControllerBase
         var movimiento = new MovimientoInventario
         {
             InventarioId = dto.InventarioId,
-            UsuarioId = HttpContext.GetPedidosAuthUser()!.UsuarioId,
+            UsuarioId = HttpContext.GetAuthUser()!.UsuarioId,
             TipoMovimiento = dto.TipoMovimiento,
             Cantidad = dto.Cantidad,
             StockAnterior = stockNuevo - disponible,
@@ -93,10 +94,10 @@ public class MovimientosInventarioController : ControllerBase
 
     private Task<bool> PuedeAcceder(long inventarioId, CancellationToken cancellationToken)
     {
-        var user = HttpContext.GetPedidosAuthUser()!;
+        var user = HttpContext.GetAuthUser()!;
         return _context.Inventarios.AnyAsync(
             i => i.InventarioId == inventarioId
-                && (user.EsAdmin || user.EmpresasIds.Contains(i.Almacen.EmpresaId)),
+                && (user.EsAdminPlataforma || user.EmpresasIds.Contains(i.Almacen.EmpresaId)),
             cancellationToken);
     }
 

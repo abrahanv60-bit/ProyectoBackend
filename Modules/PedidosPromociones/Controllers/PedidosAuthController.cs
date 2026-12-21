@@ -1,7 +1,8 @@
 using Backend.Data;
+using Backend.Modules.InventarioCompra.Services;
 using Backend.Modules.PedidosPromociones.DTOs;
-using Backend.Modules.PedidosPromociones.Services;
 using Backend.Modules.UsuariosSeguridad.Entities;
+using Backend.Modules.UsuariosSeguridad.Services;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 
@@ -11,17 +12,23 @@ namespace Backend.Modules.PedidosPromociones.Controllers;
 [Route("api/[controller]")]
 public class PedidosAuthController : ControllerBase
 {
+    private const string GuestSessionHeader = "X-Token-Sesion";
     private readonly AppDbContext _context;
-    private readonly IConfiguration _configuration;
+    private readonly JwtTokenService _jwtTokenService;
+    private readonly CarritoMergeService _carritoMergeService;
 
-    public PedidosAuthController(AppDbContext context, IConfiguration configuration)
+    public PedidosAuthController(
+        AppDbContext context,
+        JwtTokenService jwtTokenService,
+        CarritoMergeService carritoMergeService)
     {
         _context = context;
-        _configuration = configuration;
+        _jwtTokenService = jwtTokenService;
+        _carritoMergeService = carritoMergeService;
     }
 
     [HttpPost("register")]
-    [PedidosAllowAnonymous]
+    [AppAllowAnonymous]
     public async Task<ActionResult<AuthResponseDto>> Register(
         [FromBody] RegistroPedidosDto input,
         CancellationToken cancellationToken)
@@ -37,7 +44,7 @@ public class PedidosAuthController : ControllerBase
         var usuario = new Usuario
         {
             Email = emailNormalizado,
-            PasswordHash = PedidosPasswordHasher.HashPassword(input.Password),
+            PasswordHash = PasswordHasher.HashPassword(input.Password),
             Nombres = input.Nombres.Trim(),
             Apellidos = input.Apellidos.Trim(),
             Telefono = string.IsNullOrWhiteSpace(input.Telefono) ? null : input.Telefono.Trim(),
@@ -51,7 +58,16 @@ public class PedidosAuthController : ControllerBase
         _context.Usuarios.Add(usuario);
         await _context.SaveChangesAsync(cancellationToken);
 
-        var (authUser, _) = await PedidosAuthHelper.CargarUsuarioAutenticadoAsync(
+        var tokenInvitado = Request.Headers[GuestSessionHeader].ToString();
+        if (!string.IsNullOrWhiteSpace(tokenInvitado))
+        {
+            await _carritoMergeService.FusionarCarritoInvitadoAsync(
+                usuario.UsuarioId,
+                tokenInvitado,
+                cancellationToken);
+        }
+
+        var (authUser, _) = await AuthHelper.CargarUsuarioAutenticadoAsync(
             _context,
             usuario.UsuarioId,
             cancellationToken);
@@ -60,7 +76,7 @@ public class PedidosAuthController : ControllerBase
     }
 
     [HttpPost("login")]
-    [PedidosAllowAnonymous]
+    [AppAllowAnonymous]
     public async Task<ActionResult<AuthResponseDto>> Login(
         [FromBody] LoginPedidosDto input,
         CancellationToken cancellationToken)
@@ -69,7 +85,7 @@ public class PedidosAuthController : ControllerBase
         var usuario = await _context.Usuarios
             .FirstOrDefaultAsync(u => u.Email.ToLower() == emailNormalizado, cancellationToken);
 
-        if (usuario is null || !PedidosPasswordHasher.VerifyPassword(input.Password, usuario.PasswordHash))
+        if (usuario is null || !PasswordHasher.VerifyPassword(input.Password, usuario.PasswordHash))
             return Unauthorized(new { mensaje = "Credenciales inválidas." });
 
         if (!string.Equals(usuario.Estado, "ACTIVO", StringComparison.OrdinalIgnoreCase))
@@ -83,7 +99,16 @@ public class PedidosAuthController : ControllerBase
         usuario.UltimoAcceso = DateTime.UtcNow;
         await _context.SaveChangesAsync(cancellationToken);
 
-        var (authUser, _) = await PedidosAuthHelper.CargarUsuarioAutenticadoAsync(
+        var tokenInvitado = Request.Headers[GuestSessionHeader].ToString();
+        if (!string.IsNullOrWhiteSpace(tokenInvitado))
+        {
+            await _carritoMergeService.FusionarCarritoInvitadoAsync(
+                usuario.UsuarioId,
+                tokenInvitado,
+                cancellationToken);
+        }
+
+        var (authUser, _) = await AuthHelper.CargarUsuarioAutenticadoAsync(
             _context,
             usuario.UsuarioId,
             cancellationToken);
@@ -91,18 +116,19 @@ public class PedidosAuthController : ControllerBase
         return Ok(CrearAuthResponse(usuario, authUser));
     }
 
-    private AuthResponseDto CrearAuthResponse(Usuario usuario, PedidosAuthUser? authUser)
+    private AuthResponseDto CrearAuthResponse(Usuario usuario, AuthUser? authUser)
     {
-        var roles = authUser?.Roles ?? [];
+        var rolesPlataforma = authUser?.RolesPlataforma ?? [];
+        var rolesEmpresa = authUser?.RolesEmpresa ?? [];
         var empresasIds = authUser?.EmpresasIds ?? new HashSet<long>();
         var tiendasIds = authUser?.TiendasIds ?? new HashSet<long>();
 
-        var (token, expiraEn) = PedidosJwtService.GenerarToken(
-            _configuration,
+        var (token, expiraEn) = _jwtTokenService.GenerarToken(
             usuario.UsuarioId,
             usuario.Email,
             $"{usuario.Nombres} {usuario.Apellidos}".Trim(),
-            roles,
+            rolesPlataforma,
+            rolesEmpresa,
             empresasIds,
             tiendasIds);
 
@@ -117,7 +143,7 @@ public class PedidosAuthController : ControllerBase
                 Email = usuario.Email,
                 Nombres = usuario.Nombres,
                 Apellidos = usuario.Apellidos,
-                Roles = roles.ToList(),
+                Roles = rolesPlataforma.Concat(rolesEmpresa).Distinct(StringComparer.OrdinalIgnoreCase).ToList(),
                 EmpresasIds = empresasIds.ToList(),
                 TiendasIds = tiendasIds.ToList()
             }
@@ -125,10 +151,10 @@ public class PedidosAuthController : ControllerBase
     }
 
     [HttpGet("me")]
-    [PedidosAuthorize]
+    [AppAuthorize]
     public async Task<ActionResult<AuthUsuarioInfoDto>> Me(CancellationToken cancellationToken)
     {
-        var currentUser = HttpContext.GetPedidosAuthUser();
+        var currentUser = HttpContext.GetAuthUser();
         if (currentUser is null)
             return Unauthorized(new { mensaje = "No autenticado." });
 
@@ -147,7 +173,10 @@ public class PedidosAuthController : ControllerBase
             Email = usuario.Email,
             Nombres = usuario.Nombres,
             Apellidos = usuario.Apellidos,
-            Roles = currentUser.Roles.ToList(),
+            Roles = currentUser.RolesPlataforma
+                .Concat(currentUser.RolesEmpresa)
+                .Distinct(StringComparer.OrdinalIgnoreCase)
+                .ToList(),
             EmpresasIds = currentUser.EmpresasIds.ToList(),
             TiendasIds = currentUser.TiendasIds.ToList()
         });

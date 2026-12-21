@@ -61,6 +61,8 @@ public class ProductoResponseDto
 {
     public long ProductoId { get; set; }
     public long TiendaId { get; set; }
+    public string? TiendaNombre { get; set; }
+    public string? TiendaSlug { get; set; }
     public int? MarcaId { get; set; }
     public string? MarcaNombre { get; set; }
     public string Nombre { get; set; } = string.Empty;
@@ -69,9 +71,15 @@ public class ProductoResponseDto
     public string? DescripcionLarga { get; set; }
     public string TipoProducto { get; set; } = string.Empty;
     public string Estado { get; set; } = string.Empty;
+    public string? ImagenPortadaUrl { get; set; }
+    public decimal? PrecioDesde { get; set; }
+    public decimal? PrecioHasta { get; set; }
+    public long? VarianteDefaultId { get; set; }
+    public int StockTotalDisponible { get; set; }
     public DateTime CreadoEn { get; set; }
     public List<ProductoCategoriaResponseDto> Categorias { get; set; } = [];
     public List<ProductoImagenResponseDto> Imagenes { get; set; } = [];
+    public List<ProductoVarianteResponseDto> Variantes { get; set; } = [];
 }
 
 public class ProductoCategoriaAsignarDto

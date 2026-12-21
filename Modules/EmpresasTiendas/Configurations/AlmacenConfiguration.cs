@@ -45,7 +45,8 @@ public class AlmacenConfiguration : IEntityTypeConfiguration<Almacen>
         builder.Property(a => a.Activo)
             .HasColumnName("activo")
             .IsRequired()
-            .HasDefaultValue(true);
+            .HasDefaultValue(true)
+            .HasSentinel(true);
 
         builder.HasOne(a => a.Empresa)
             .WithMany(e => e.Almacenes)

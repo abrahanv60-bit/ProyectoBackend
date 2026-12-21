@@ -36,6 +36,11 @@ public class CarritoConfigurations : IEntityTypeConfiguration<Carrito>
             .IsUnique()
             .HasDatabaseName("uq_carritos_token_sesion");
 
+        builder.HasIndex(x => x.UsuarioId, "uq_carritos_usuario_activo")
+            .IsUnique()
+            .HasDatabaseName("uq_carritos_usuario_activo")
+            .HasFilter("estado = 'ACTIVO' AND usuario_id IS NOT NULL");
+
         builder.Property(x => x.Estado)
             .HasColumnName("estado")
             .HasDefaultValue(CarritoEstados.ACTIVO)

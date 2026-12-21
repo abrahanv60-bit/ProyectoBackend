@@ -1,3 +1,5 @@
+using Backend.Modules.PedidosPromociones.Entities;
+
 namespace Backend.Modules.PagosEnvios.Entities;
 
 public class Pago
@@ -11,4 +13,7 @@ public class Pago
     public string EstadoPago { get; set; } = "PENDIENTE";
     public string? RespuestaPasarela { get; set; }
     public DateTime FechaPago { get; set; } = DateTime.UtcNow;
+
+    public Pedido Pedido { get; set; } = null!;
+    public MetodoPago MetodoPago { get; set; } = null!;
 }

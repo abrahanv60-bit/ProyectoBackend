@@ -46,7 +46,8 @@ public class SucursalConfiguration : IEntityTypeConfiguration<Sucursal>
         builder.Property(s => s.Activa)
             .HasColumnName("activa")
             .IsRequired()
-            .HasDefaultValue(true);
+            .HasDefaultValue(true)
+            .HasSentinel(true);
 
         builder.HasOne(s => s.Empresa)
             .WithMany(e => e.Sucursales)

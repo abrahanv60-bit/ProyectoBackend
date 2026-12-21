@@ -1,8 +1,8 @@
 using Backend.Data;
-using Backend.Modules.PedidosPromociones.Services;
 using Backend.Modules.UsuariosSeguridad.DTOs.Usuarios;
 using Backend.Modules.UsuariosSeguridad.DTOs.UsuariosRoles;
 using Backend.Modules.UsuariosSeguridad.Entities;
+using Backend.Modules.UsuariosSeguridad.Services;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 
@@ -10,6 +10,7 @@ namespace Backend.Modules.UsuariosSeguridad.Controllers;
 
 [ApiController]
 [Route("api/[controller]")]
+[AppAuthorize]
 public class UsuariosController : ControllerBase
 {
     private readonly AppDbContext _context;
@@ -20,6 +21,7 @@ public class UsuariosController : ControllerBase
     }
 
     [HttpGet]
+    [AppAuthorize(SoloAdminPlataforma = true)]
     public async Task<ActionResult<IEnumerable<UsuarioResponseDto>>> GetAll(CancellationToken cancellationToken)
     {
         var usuarios = await _context.Usuarios
@@ -34,6 +36,10 @@ public class UsuariosController : ControllerBase
     [HttpGet("{id:long}")]
     public async Task<ActionResult<UsuarioResponseDto>> GetById(long id, CancellationToken cancellationToken)
     {
+        var currentUser = HttpContext.GetAuthUser()!;
+        if (!currentUser.EsAdminPlataforma && currentUser.UsuarioId != id)
+            return AuthHelper.ForbiddenResult("No tienes permiso para consultar el perfil de otro usuario.");
+
         var usuario = await _context.Usuarios
             .AsNoTracking()
             .Include(u => u.UsuariosRoles)
@@ -47,11 +53,11 @@ public class UsuariosController : ControllerBase
     }
 
     [HttpPost]
+    [AppAuthorize(SoloAdminPlataforma = true)]
     public async Task<ActionResult<UsuarioResponseDto>> Create(
         [FromBody] CrearUsuarioDto input,
         CancellationToken cancellationToken)
     {
-        // Mismo formato de email que usa el login.
         var email = input.Email.Trim().ToLowerInvariant();
 
         if (await _context.Usuarios.AnyAsync(u => u.Email.ToLower() == email, cancellationToken))
@@ -61,7 +67,7 @@ public class UsuariosController : ControllerBase
         var usuario = new Usuario
         {
             Email = email,
-            PasswordHash = PedidosPasswordHasher.HashPassword(input.Password),
+            PasswordHash = PasswordHasher.HashPassword(input.Password),
             Nombres = input.Nombres.Trim(),
             Apellidos = input.Apellidos.Trim(),
             Telefono = input.Telefono,
@@ -81,6 +87,10 @@ public class UsuariosController : ControllerBase
         [FromBody] ActualizarUsuarioDto input,
         CancellationToken cancellationToken)
     {
+        var currentUser = HttpContext.GetAuthUser()!;
+        if (!currentUser.EsAdminPlataforma && currentUser.UsuarioId != id)
+            return AuthHelper.ForbiddenResult("No tienes permiso para modificar el perfil de otro usuario.");
+
         var usuario = await _context.Usuarios
             .FirstOrDefaultAsync(u => u.UsuarioId == id, cancellationToken);
 
@@ -97,6 +107,7 @@ public class UsuariosController : ControllerBase
     }
 
     [HttpPatch("{id:long}/estado")]
+    [AppAuthorize(SoloAdminPlataforma = true)]
     public async Task<IActionResult> CambiarEstado(
         long id,
         [FromBody] CambiarEstadoUsuarioDto input,
@@ -116,6 +127,7 @@ public class UsuariosController : ControllerBase
     }
 
     [HttpDelete("{id:long}")]
+    [AppAuthorize(SoloAdminPlataforma = true)]
     public async Task<IActionResult> Delete(long id, CancellationToken cancellationToken)
     {
         var usuario = await _context.Usuarios
@@ -124,15 +136,41 @@ public class UsuariosController : ControllerBase
         if (usuario is null)
             return NotFound(new { mensaje = $"Usuario con ID {id} no encontrado." });
 
+        var tieneDependenciasRestrictivas = await _context.Pedidos.AnyAsync(p => p.UsuarioId == id, cancellationToken)
+            || await _context.MovimientosInventario.AnyAsync(m => m.UsuarioId == id, cancellationToken);
+
+        if (tieneDependenciasRestrictivas)
+        {
+            return Conflict(new
+            {
+                mensaje = $"No se puede eliminar el usuario {id} porque tiene pedidos o movimientos de inventario asociados. Considere cambiar su estado a INACTIVO o SUSPENDIDO."
+            });
+        }
+
         _context.Usuarios.Remove(usuario);
-        await _context.SaveChangesAsync(cancellationToken);
+
+        try
+        {
+            await _context.SaveChangesAsync(cancellationToken);
+        }
+        catch (DbUpdateException)
+        {
+            return Conflict(new
+            {
+                mensaje = $"No se puede eliminar el usuario {id} porque está referenciado por otros registros."
+            });
+        }
 
         return NoContent();
     }
 
     [HttpGet("{id:long}/roles")]
-    public async Task<ActionResult<IEnumerable<Rol>>> GetRoles(long id, CancellationToken cancellationToken)
+    public async Task<ActionResult<IEnumerable<UsuarioRolResponseDto>>> GetRoles(long id, CancellationToken cancellationToken)
     {
+        var currentUser = HttpContext.GetAuthUser()!;
+        if (!currentUser.EsAdminPlataforma && currentUser.UsuarioId != id)
+            return AuthHelper.ForbiddenResult("No tienes permiso para consultar los roles de otro usuario.");
+
         var usuarioExiste = await _context.Usuarios
             .AnyAsync(u => u.UsuarioId == id, cancellationToken);
 
@@ -142,14 +180,32 @@ public class UsuariosController : ControllerBase
         var roles = await _context.UsuariosRoles
             .AsNoTracking()
             .Where(ur => ur.UsuarioId == id)
-            .Select(ur => ur.Rol)
+            .Select(ur => new UsuarioRolResponseDto
+            {
+                UsuarioId = ur.UsuarioId,
+                RolId = ur.RolId,
+                NombreRol = ur.Rol.Nombre,
+                Ambito = ur.Rol.Ambito,
+                AsignadoEn = ur.AsignadoEn
+            })
             .ToListAsync(cancellationToken);
 
         return Ok(roles);
     }
 
+    [HttpPost("{id:long}/roles")]
+    [AppAuthorize(SoloAdminPlataforma = true)]
+    public Task<ActionResult<UsuarioRolResponseDto>> AssignRolBody(
+        long id,
+        [FromBody] AsignarRolUsuarioDto input,
+        CancellationToken cancellationToken)
+    {
+        return AssignRol(id, input.RolId, cancellationToken);
+    }
+
     [HttpPost("{id:long}/roles/{rolId:int}")]
-    public async Task<ActionResult<UsuarioRol>> AssignRol(long id, int rolId, CancellationToken cancellationToken)
+    [AppAuthorize(SoloAdminPlataforma = true)]
+    public async Task<ActionResult<UsuarioRolResponseDto>> AssignRol(long id, int rolId, CancellationToken cancellationToken)
     {
         var usuarioExiste = await _context.Usuarios
             .AnyAsync(u => u.UsuarioId == id, cancellationToken);
@@ -157,11 +213,20 @@ public class UsuariosController : ControllerBase
         if (!usuarioExiste)
             return NotFound(new { mensaje = $"Usuario con ID {id} no encontrado." });
 
-        var rolExiste = await _context.Roles
-            .AnyAsync(r => r.RolId == rolId, cancellationToken);
+        var rol = await _context.Roles
+            .AsNoTracking()
+            .FirstOrDefaultAsync(r => r.RolId == rolId, cancellationToken);
 
-        if (!rolExiste)
+        if (rol is null)
             return NotFound(new { mensaje = $"Rol con ID {rolId} no encontrado." });
+
+        if (!string.Equals(rol.Ambito, "PLATAFORMA", StringComparison.OrdinalIgnoreCase))
+        {
+            return BadRequest(new
+            {
+                mensaje = "En usuarios_roles solo se pueden asignar roles de ámbito 'PLATAFORMA'. Para roles de ámbito 'EMPRESA', vincule al usuario en la empresa correspondiente."
+            });
+        }
 
         var yaAsignado = await _context.UsuariosRoles
             .AnyAsync(ur => ur.UsuarioId == id && ur.RolId == rolId, cancellationToken);
@@ -179,10 +244,20 @@ public class UsuariosController : ControllerBase
         _context.UsuariosRoles.Add(usuarioRol);
         await _context.SaveChangesAsync(cancellationToken);
 
-        return CreatedAtAction(nameof(GetRoles), new { id }, usuarioRol);
+        var response = new UsuarioRolResponseDto
+        {
+            UsuarioId = usuarioRol.UsuarioId,
+            RolId = usuarioRol.RolId,
+            NombreRol = rol.Nombre,
+            Ambito = rol.Ambito,
+            AsignadoEn = usuarioRol.AsignadoEn
+        };
+
+        return CreatedAtAction(nameof(GetRoles), new { id }, response);
     }
 
     [HttpDelete("{id:long}/roles/{rolId:int}")]
+    [AppAuthorize(SoloAdminPlataforma = true)]
     public async Task<IActionResult> RemoveRol(long id, int rolId, CancellationToken cancellationToken)
     {
         var usuarioRol = await _context.UsuariosRoles

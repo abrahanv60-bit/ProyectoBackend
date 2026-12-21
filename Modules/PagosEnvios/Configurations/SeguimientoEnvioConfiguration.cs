@@ -39,8 +39,8 @@ public class SeguimientoEnvioConfiguration
             .HasColumnName("fecha_evento")
             .IsRequired();
 
-        builder.HasOne<Envio>()
-            .WithMany()
+        builder.HasOne(s => s.Envio)
+            .WithMany(e => e.Seguimientos)
             .HasForeignKey(s => s.EnvioId)
             .OnDelete(DeleteBehavior.Cascade);
     }

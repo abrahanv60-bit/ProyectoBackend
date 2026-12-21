@@ -63,7 +63,8 @@ public class EmpresaConfiguration : IEntityTypeConfiguration<Empresa>
             .HasColumnName("tasa_comision_base")
             .HasPrecision(5, 2)
             .IsRequired()
-            .HasDefaultValue(10.00m);
+            .HasDefaultValue(10.00m)
+            .HasSentinel(10.00m);
 
         builder.Property(e => e.CreadoEn)
             .HasColumnName("creado_en")

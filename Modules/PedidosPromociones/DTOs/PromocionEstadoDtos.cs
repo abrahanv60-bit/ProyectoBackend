@@ -19,6 +19,15 @@ public class EstadoPedidoRequestDto
     public short OrdenSecuencia { get; set; }
 }
 
+public class EstadoPedidoResponseDto
+{
+    public short EstadoId { get; set; }
+    public string Codigo { get; set; } = string.Empty;
+    public string Nombre { get; set; } = string.Empty;
+    public string Ambito { get; set; } = string.Empty;
+    public short OrdenSecuencia { get; set; }
+}
+
 public class PromocionRequestDto
 {
     public long? TiendaId { get; set; }
@@ -42,6 +51,24 @@ public class PromocionRequestDto
     public bool Activa { get; set; } = true;
 }
 
+public class PromocionResponseDto
+{
+    public long PromocionId { get; set; }
+    public long? TiendaId { get; set; }
+    public string? TiendaNombre { get; set; }
+    public string Nombre { get; set; } = string.Empty;
+    public string? CodigoCupon { get; set; }
+    public string TipoDescuento { get; set; } = string.Empty;
+    public decimal ValorDescuento { get; set; }
+    public decimal? MontoMinimoCompra { get; set; }
+    public DateTime FechaInicio { get; set; }
+    public DateTime FechaFin { get; set; }
+    public int? UsosMaximos { get; set; }
+    public int UsosActuales { get; set; }
+    public bool Activa { get; set; }
+    public bool Vigente { get; set; }
+}
+
 public class ValidarCuponRequestDto
 {
     [Required]
@@ -51,4 +78,16 @@ public class ValidarCuponRequestDto
     public decimal SubtotalCompra { get; set; }
     public decimal CostoEnvio { get; set; } = 0.00m;
     public long? TiendaId { get; set; }
+}
+
+public class ValidarCuponResponseDto
+{
+    public bool Valido { get; set; }
+    public long PromocionId { get; set; }
+    public long? TiendaId { get; set; }
+    public string Nombre { get; set; } = string.Empty;
+    public string? CodigoCupon { get; set; }
+    public string TipoDescuento { get; set; } = string.Empty;
+    public decimal ValorDescuento { get; set; }
+    public decimal DescuentoCalculado { get; set; }
 }

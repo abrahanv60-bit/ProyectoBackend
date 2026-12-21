@@ -2,6 +2,7 @@ using Backend.Data;
 using Backend.Modules.PedidosPromociones.DTOs;
 using Backend.Modules.PedidosPromociones.Entities;
 using Backend.Modules.PedidosPromociones.Services;
+using Backend.Modules.UsuariosSeguridad.Services;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 
@@ -9,7 +10,7 @@ namespace Backend.Modules.PedidosPromociones.Controllers;
 
 [ApiController]
 [Route("api/[controller]")]
-[PedidosAuthorize]
+[AppAuthorize]
 public class PromocionesController : ControllerBase
 {
     private static readonly HashSet<string> TiposDescuentoPermitidos = ["PORCENTAJE", "MONTO_FIJO", "ENVIO_GRATIS"];
@@ -21,13 +22,18 @@ public class PromocionesController : ControllerBase
     }
 
     [HttpGet]
-    public async Task<ActionResult<IEnumerable<Promocion>>> GetAll(
+    [AppAllowAnonymous]
+    public async Task<ActionResult<IEnumerable<PromocionResponseDto>>> GetAll(
         [FromQuery] long? tiendaId,
         [FromQuery] bool? activa,
         [FromQuery] bool soloVigentes = false,
         CancellationToken cancellationToken = default)
     {
-        var query = _context.Promociones.AsNoTracking();
+        var ahora = DateTime.UtcNow;
+        var query = _context.Promociones
+            .AsNoTracking()
+            .Include(p => p.Tienda)
+            .AsQueryable();
 
         if (tiendaId.HasValue)
             query = query.Where(p => p.TiendaId == tiendaId.Value);
@@ -37,7 +43,6 @@ public class PromocionesController : ControllerBase
 
         if (soloVigentes)
         {
-            var ahora = DateTime.UtcNow;
             query = query.Where(p => p.Activa
                 && p.FechaInicio <= ahora
                 && p.FechaFin >= ahora
@@ -48,39 +53,45 @@ public class PromocionesController : ControllerBase
             .OrderByDescending(p => p.PromocionId)
             .ToListAsync(cancellationToken);
 
-        return Ok(promociones);
+        return Ok(promociones.Select(p => PedidosPromocionesHelper.ToPromocionDto(p, ahora)));
     }
 
     [HttpGet("{id:long}")]
-    public async Task<ActionResult<Promocion>> GetById(long id, CancellationToken cancellationToken)
+    [AppAllowAnonymous]
+    public async Task<ActionResult<PromocionResponseDto>> GetById(long id, CancellationToken cancellationToken)
     {
         var promocion = await _context.Promociones
             .AsNoTracking()
+            .Include(p => p.Tienda)
             .FirstOrDefaultAsync(p => p.PromocionId == id, cancellationToken);
 
         if (promocion is null)
             return NotFound(new { mensaje = $"Promoción con ID {id} no encontrada." });
 
-        return Ok(promocion);
+        return Ok(PedidosPromocionesHelper.ToPromocionDto(promocion, DateTime.UtcNow));
     }
 
     [HttpPost]
-    public async Task<ActionResult<Promocion>> Create(
+    public async Task<ActionResult<PromocionResponseDto>> Create(
         [FromBody] PromocionRequestDto input,
         CancellationToken cancellationToken)
     {
+        var currentUser = HttpContext.GetAuthUser()!;
+        var permisoError = ValidarPermisoGestionPromocion(currentUser, input.TiendaId);
+        if (permisoError is not null)
+            return permisoError;
+
+        if (input.TiendaId.HasValue)
+        {
+            var tiendaExiste = await _context.Tiendas
+                .AnyAsync(t => t.TiendaId == input.TiendaId.Value, cancellationToken);
+            if (!tiendaExiste)
+                return NotFound(new { mensaje = $"Tienda con ID {input.TiendaId.Value} no encontrada." });
+        }
+
         var error = ValidarDatosPromocion(input);
         if (error is not null)
             return BadRequest(new { mensaje = error });
-
-        var currentUser = HttpContext.GetPedidosAuthUser()!;
-        if (input.TiendaId.HasValue
-            && !currentUser.EsAdmin
-            && currentUser.TiendasIds.Count > 0
-            && !currentUser.TiendasIds.Contains(input.TiendaId.Value))
-        {
-            return PedidosAuthHelper.ForbiddenResult("No tienes permiso para crear promociones en otra tienda.");
-        }
 
         var codigoCupon = string.IsNullOrWhiteSpace(input.CodigoCupon)
             ? null
@@ -113,11 +124,19 @@ public class PromocionesController : ControllerBase
         _context.Promociones.Add(promocion);
         await _context.SaveChangesAsync(cancellationToken);
 
-        return CreatedAtAction(nameof(GetById), new { id = promocion.PromocionId }, promocion);
+        var creada = await _context.Promociones
+            .AsNoTracking()
+            .Include(p => p.Tienda)
+            .FirstAsync(p => p.PromocionId == promocion.PromocionId, cancellationToken);
+
+        return CreatedAtAction(
+            nameof(GetById),
+            new { id = promocion.PromocionId },
+            PedidosPromocionesHelper.ToPromocionDto(creada, DateTime.UtcNow));
     }
 
     [HttpPut("{id:long}")]
-    public async Task<ActionResult<Promocion>> Update(
+    public async Task<ActionResult<PromocionResponseDto>> Update(
         long id,
         [FromBody] PromocionRequestDto input,
         CancellationToken cancellationToken)
@@ -128,14 +147,21 @@ public class PromocionesController : ControllerBase
         if (promocion is null)
             return NotFound(new { mensaje = $"Promoción con ID {id} no encontrada." });
 
-        var currentUser = HttpContext.GetPedidosAuthUser()!;
-        if (!currentUser.EsAdmin && currentUser.TiendasIds.Count > 0)
+        var currentUser = HttpContext.GetAuthUser()!;
+        var permisoActualError = ValidarPermisoGestionPromocion(currentUser, promocion.TiendaId);
+        if (permisoActualError is not null)
+            return permisoActualError;
+
+        var permisoDestinoError = ValidarPermisoGestionPromocion(currentUser, input.TiendaId);
+        if (permisoDestinoError is not null)
+            return permisoDestinoError;
+
+        if (input.TiendaId.HasValue)
         {
-            if ((promocion.TiendaId.HasValue && !currentUser.TiendasIds.Contains(promocion.TiendaId.Value))
-                || (input.TiendaId.HasValue && !currentUser.TiendasIds.Contains(input.TiendaId.Value)))
-            {
-                return PedidosAuthHelper.ForbiddenResult("No tienes permiso para modificar promociones de otra tienda.");
-            }
+            var tiendaExiste = await _context.Tiendas
+                .AnyAsync(t => t.TiendaId == input.TiendaId.Value, cancellationToken);
+            if (!tiendaExiste)
+                return NotFound(new { mensaje = $"Tienda con ID {input.TiendaId.Value} no encontrada." });
         }
 
         var error = ValidarDatosPromocion(input);
@@ -176,35 +202,37 @@ public class PromocionesController : ControllerBase
 
         await _context.SaveChangesAsync(cancellationToken);
 
-        return Ok(promocion);
+        var actualizada = await _context.Promociones
+            .AsNoTracking()
+            .Include(p => p.Tienda)
+            .FirstAsync(p => p.PromocionId == id, cancellationToken);
+
+        return Ok(PedidosPromocionesHelper.ToPromocionDto(actualizada, DateTime.UtcNow));
     }
 
     [HttpPatch("{id:long}/desactivar")]
-    public async Task<ActionResult<Promocion>> Desactivar(long id, CancellationToken cancellationToken)
+    public async Task<ActionResult<PromocionResponseDto>> Desactivar(long id, CancellationToken cancellationToken)
     {
         var promocion = await _context.Promociones
+            .Include(p => p.Tienda)
             .FirstOrDefaultAsync(p => p.PromocionId == id, cancellationToken);
 
         if (promocion is null)
             return NotFound(new { mensaje = $"Promoción con ID {id} no encontrada." });
 
-        var currentUser = HttpContext.GetPedidosAuthUser()!;
-        if (promocion.TiendaId.HasValue
-            && !currentUser.EsAdmin
-            && currentUser.TiendasIds.Count > 0
-            && !currentUser.TiendasIds.Contains(promocion.TiendaId.Value))
-        {
-            return PedidosAuthHelper.ForbiddenResult("No tienes permiso para desactivar promociones de otra tienda.");
-        }
+        var currentUser = HttpContext.GetAuthUser()!;
+        var permisoError = ValidarPermisoGestionPromocion(currentUser, promocion.TiendaId);
+        if (permisoError is not null)
+            return permisoError;
 
         promocion.Activa = false;
         await _context.SaveChangesAsync(cancellationToken);
 
-        return Ok(promocion);
+        return Ok(PedidosPromocionesHelper.ToPromocionDto(promocion, DateTime.UtcNow));
     }
 
     [HttpPost("validar-cupon")]
-    public async Task<IActionResult> ValidarCupon(
+    public async Task<ActionResult<ValidarCuponResponseDto>> ValidarCupon(
         [FromBody] ValidarCuponRequestDto input,
         CancellationToken cancellationToken)
     {
@@ -234,17 +262,31 @@ public class PromocionesController : ControllerBase
             input.SubtotalCompra,
             input.CostoEnvio);
 
-        return Ok(new
+        return Ok(new ValidarCuponResponseDto
         {
-            valido = true,
-            promocion.PromocionId,
-            promocion.TiendaId,
-            promocion.Nombre,
-            promocion.CodigoCupon,
-            promocion.TipoDescuento,
-            promocion.ValorDescuento,
-            descuentoCalculado
+            Valido = true,
+            PromocionId = promocion.PromocionId,
+            TiendaId = promocion.TiendaId,
+            Nombre = promocion.Nombre,
+            CodigoCupon = promocion.CodigoCupon,
+            TipoDescuento = promocion.TipoDescuento,
+            ValorDescuento = promocion.ValorDescuento,
+            DescuentoCalculado = descuentoCalculado
         });
+    }
+
+    private static ObjectResult? ValidarPermisoGestionPromocion(AuthUser currentUser, long? tiendaId)
+    {
+        if (!tiendaId.HasValue)
+        {
+            return currentUser.EsAdminPlataforma
+                ? null
+                : AuthHelper.ForbiddenResult("Solo un administrador de plataforma puede gestionar promociones globales.");
+        }
+
+        return currentUser.PuedeGestionarTienda(tiendaId.Value)
+            ? null
+            : AuthHelper.ForbiddenResult("No tienes permiso para gestionar promociones de esta tienda.");
     }
 
     private static string? ValidarDatosPromocion(PromocionRequestDto input)

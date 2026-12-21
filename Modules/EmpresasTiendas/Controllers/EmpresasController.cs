@@ -1,13 +1,15 @@
+using Backend.Data;
+using Backend.Modules.EmpresasTiendas.DTOs.Empresas;
+using Backend.Modules.EmpresasTiendas.Entities;
+using Backend.Modules.UsuariosSeguridad.Services;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
-using Backend.Data;
-using Backend.Modules.EmpresasTiendas.Entities;
-using Backend.Modules.EmpresasTiendas.DTOs.Empresas;
 
 namespace Backend.Modules.EmpresasTiendas.Controllers;
 
 [ApiController]
 [Route("api/empresas")]
+[AppAuthorize]
 public class EmpresasController : ControllerBase
 {
     private readonly AppDbContext _context;
@@ -18,32 +20,45 @@ public class EmpresasController : ControllerBase
     }
 
     [HttpGet]
-    public async Task<ActionResult<IEnumerable<EmpresaResponseDto>>> GetAll()
+    public async Task<ActionResult<IEnumerable<EmpresaResponseDto>>> GetAll(CancellationToken cancellationToken)
     {
-        var empresas = await _context.Empresas
+        var currentUser = HttpContext.GetAuthUser()!;
+        var query = _context.Empresas.AsNoTracking();
+
+        if (!currentUser.EsAdminPlataforma)
+            query = query.Where(e => currentUser.EmpresasIds.Contains(e.EmpresaId));
+
+        var empresas = await query
             .Select(e => ToDto(e))
-            .ToListAsync();
+            .ToListAsync(cancellationToken);
 
         return Ok(empresas);
     }
 
     [HttpGet("{id:long}")]
-    public async Task<ActionResult<EmpresaResponseDto>> GetById(long id)
+    public async Task<ActionResult<EmpresaResponseDto>> GetById(long id, CancellationToken cancellationToken)
     {
-        var empresa = await _context.Empresas.FindAsync(id);
+        var currentUser = HttpContext.GetAuthUser()!;
+        if (!currentUser.PuedeGestionarEmpresa(id))
+            return AuthHelper.ForbiddenResult("No tienes permiso para consultar esta empresa.");
+
+        var empresa = await _context.Empresas
+            .AsNoTracking()
+            .FirstOrDefaultAsync(e => e.EmpresaId == id, cancellationToken);
+
         if (empresa is null) return NotFound();
 
         return Ok(ToDto(empresa));
     }
 
     [HttpPost]
-    public async Task<ActionResult<EmpresaResponseDto>> Create(EmpresaCreateDto dto)
+    public async Task<ActionResult<EmpresaResponseDto>> Create(EmpresaCreateDto dto, CancellationToken cancellationToken)
     {
         var yaExiste = await _context.Empresas
-            .AnyAsync(e => e.IdentificacionFiscal == dto.IdentificacionFiscal);
+            .AnyAsync(e => e.IdentificacionFiscal == dto.IdentificacionFiscal, cancellationToken);
 
         if (yaExiste)
-            return Conflict($"Ya existe una empresa registrada con la identificación fiscal '{dto.IdentificacionFiscal}'.");
+            return Conflict(new { mensaje = $"Ya existe una empresa registrada con la identificación fiscal '{dto.IdentificacionFiscal}'." });
 
         var empresa = new Empresa
         {
@@ -52,19 +67,22 @@ public class EmpresasController : ControllerBase
             IdentificacionFiscal = dto.IdentificacionFiscal,
             EmailCorporativo = dto.EmailCorporativo,
             TelefonoCorporativo = dto.TelefonoCorporativo
-            // EstadoVerificacion queda en 'PENDIENTE' por defecto
         };
 
         _context.Empresas.Add(empresa);
-        await _context.SaveChangesAsync();
+        await _context.SaveChangesAsync(cancellationToken);
 
         return CreatedAtAction(nameof(GetById), new { id = empresa.EmpresaId }, ToDto(empresa));
     }
 
     [HttpPut("{id:long}")]
-    public async Task<IActionResult> Update(long id, EmpresaUpdateDto dto)
+    public async Task<IActionResult> Update(long id, EmpresaUpdateDto dto, CancellationToken cancellationToken)
     {
-        var empresa = await _context.Empresas.FindAsync(id);
+        var currentUser = HttpContext.GetAuthUser()!;
+        if (!currentUser.PuedeGestionarEmpresa(id))
+            return AuthHelper.ForbiddenResult("No tienes permiso para modificar esta empresa.");
+
+        var empresa = await _context.Empresas.FindAsync([id], cancellationToken);
         if (empresa is null) return NotFound();
 
         empresa.RazonSocial = dto.RazonSocial;
@@ -72,32 +90,38 @@ public class EmpresasController : ControllerBase
         empresa.EmailCorporativo = dto.EmailCorporativo;
         empresa.TelefonoCorporativo = dto.TelefonoCorporativo;
 
-        await _context.SaveChangesAsync();
+        await _context.SaveChangesAsync(cancellationToken);
         return NoContent();
     }
 
-    // Endpoint separado para el flujo de verificación (admin general),
-    // no se mezcla con la edición normal de datos de la empresa.
     [HttpPatch("{id:long}/verificacion")]
-    public async Task<IActionResult> CambiarEstadoVerificacion(long id, EmpresaVerificacionDto dto)
+    [AppAuthorize(SoloAdminPlataforma = true)]
+    public async Task<IActionResult> CambiarEstadoVerificacion(
+        long id,
+        EmpresaVerificacionDto dto,
+        CancellationToken cancellationToken)
     {
-        var empresa = await _context.Empresas.FindAsync(id);
+        var empresa = await _context.Empresas.FindAsync([id], cancellationToken);
         if (empresa is null) return NotFound();
 
         empresa.EstadoVerificacion = dto.EstadoVerificacion;
-        await _context.SaveChangesAsync();
+        await _context.SaveChangesAsync(cancellationToken);
 
         return Ok(ToDto(empresa));
     }
 
     [HttpPatch("{id:long}/comision")]
-    public async Task<IActionResult> CambiarComision(long id, EmpresaComisionDto dto)
+    [AppAuthorize(SoloAdminPlataforma = true)]
+    public async Task<IActionResult> CambiarComision(
+        long id,
+        EmpresaComisionDto dto,
+        CancellationToken cancellationToken)
     {
-        var empresa = await _context.Empresas.FindAsync(id);
+        var empresa = await _context.Empresas.FindAsync([id], cancellationToken);
         if (empresa is null) return NotFound();
 
         empresa.TasaComisionBase = dto.TasaComisionBase;
-        await _context.SaveChangesAsync();
+        await _context.SaveChangesAsync(cancellationToken);
 
         return Ok(ToDto(empresa));
     }

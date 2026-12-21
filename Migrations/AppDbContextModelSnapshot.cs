@@ -847,7 +847,10 @@ namespace Backend.Migrations
                         .IsUnique()
                         .HasDatabaseName("uq_carritos_token_sesion");
 
-                    b.HasIndex("UsuarioId");
+                    b.HasIndex(new[] { "UsuarioId" }, "uq_carritos_usuario_activo")
+                        .IsUnique()
+                        .HasDatabaseName("uq_carritos_usuario_activo")
+                        .HasFilter("estado = 'ACTIVO' AND usuario_id IS NOT NULL");
 
                     b.ToTable("carritos", null, t =>
                         {
@@ -1060,7 +1063,7 @@ namespace Backend.Migrations
                         {
                             t.HasCheckConstraint("ck_movimientos_inventario_cantidad", "cantidad <> 0");
 
-                            t.HasCheckConstraint("ck_movimientos_inventario_tipo_movimiento", "tipo_movimiento IN ('ENTRADA', 'SALIDA', 'RESERVA', 'LIBERACION', 'AJUSTE', 'DEVOLUCION')");
+                            t.HasCheckConstraint("ck_movimientos_inventario_tipo_movimiento", "tipo_movimiento IN ('ENTRADA', 'SALIDA', 'RESERVA', 'LIBERACION', 'DESPACHO', 'AJUSTE', 'DEVOLUCION')");
                         });
                 });
 
@@ -2243,7 +2246,7 @@ namespace Backend.Migrations
                     b.HasOne("Backend.Modules.UsuariosSeguridad.Entities.Usuario", "Revisor")
                         .WithMany()
                         .HasForeignKey("RevisadoPor")
-                        .OnDelete(DeleteBehavior.NoAction)
+                        .OnDelete(DeleteBehavior.SetNull)
                         .HasConstraintName("fk_documentos_empresas_revisado_por");
 
                     b.Navigation("Empresa");
@@ -2342,7 +2345,7 @@ namespace Backend.Migrations
                         .IsRequired()
                         .HasConstraintName("fk_carritos_detalles_carrito_id");
 
-                    b.HasOne("Backend.Modules.Catalogo.Entities.ProductoVariante", null)
+                    b.HasOne("Backend.Modules.Catalogo.Entities.ProductoVariante", "Variante")
                         .WithMany()
                         .HasForeignKey("VarianteId")
                         .OnDelete(DeleteBehavior.Cascade)
@@ -2350,6 +2353,8 @@ namespace Backend.Migrations
                         .HasConstraintName("fk_carritos_detalles_variante_id");
 
                     b.Navigation("Carrito");
+
+                    b.Navigation("Variante");
                 });
 
             modelBuilder.Entity("Backend.Modules.InventarioCompra.Entities.Inventario", b =>
@@ -2382,7 +2387,7 @@ namespace Backend.Migrations
                         .IsRequired()
                         .HasConstraintName("fk_listas_deseos_usuario_id");
 
-                    b.HasOne("Backend.Modules.Catalogo.Entities.ProductoVariante", null)
+                    b.HasOne("Backend.Modules.Catalogo.Entities.ProductoVariante", "Variante")
                         .WithMany()
                         .HasForeignKey("VarianteId")
                         .OnDelete(DeleteBehavior.NoAction)
@@ -2390,6 +2395,8 @@ namespace Backend.Migrations
                         .HasConstraintName("fk_listas_deseos_variante_id");
 
                     b.Navigation("Usuario");
+
+                    b.Navigation("Variante");
                 });
 
             modelBuilder.Entity("Backend.Modules.InventarioCompra.Entities.MovimientoInventario", b =>
@@ -2414,42 +2421,52 @@ namespace Backend.Migrations
 
             modelBuilder.Entity("Backend.Modules.PagosEnvios.Entities.Envio", b =>
                 {
-                    b.HasOne("Backend.Modules.EmpresasTiendas.Entities.Almacen", null)
+                    b.HasOne("Backend.Modules.EmpresasTiendas.Entities.Almacen", "AlmacenOrigen")
                         .WithMany()
                         .HasForeignKey("AlmacenOrigenId")
-                        .OnDelete(DeleteBehavior.NoAction)
+                        .OnDelete(DeleteBehavior.SetNull)
                         .HasConstraintName("fk_envios_almacen_origen_id");
 
-                    b.HasOne("Backend.Modules.PedidosPromociones.Entities.PedidoEmpresa", null)
-                        .WithMany()
+                    b.HasOne("Backend.Modules.PedidosPromociones.Entities.PedidoEmpresa", "PedidoEmpresa")
+                        .WithMany("Envios")
                         .HasForeignKey("PedidoEmpresaId")
                         .OnDelete(DeleteBehavior.NoAction)
                         .IsRequired()
                         .HasConstraintName("fk_envios_pedido_empresa_id");
+
+                    b.Navigation("AlmacenOrigen");
+
+                    b.Navigation("PedidoEmpresa");
                 });
 
             modelBuilder.Entity("Backend.Modules.PagosEnvios.Entities.Pago", b =>
                 {
-                    b.HasOne("Backend.Modules.PagosEnvios.Entities.MetodoPago", null)
+                    b.HasOne("Backend.Modules.PagosEnvios.Entities.MetodoPago", "MetodoPago")
                         .WithMany()
                         .HasForeignKey("MetodoPagoId")
                         .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired();
 
-                    b.HasOne("Backend.Modules.PedidosPromociones.Entities.Pedido", null)
-                        .WithMany()
+                    b.HasOne("Backend.Modules.PedidosPromociones.Entities.Pedido", "Pedido")
+                        .WithMany("Pagos")
                         .HasForeignKey("PedidoId")
                         .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired();
+
+                    b.Navigation("MetodoPago");
+
+                    b.Navigation("Pedido");
                 });
 
             modelBuilder.Entity("Backend.Modules.PagosEnvios.Entities.SeguimientoEnvio", b =>
                 {
-                    b.HasOne("Backend.Modules.PagosEnvios.Entities.Envio", null)
-                        .WithMany()
+                    b.HasOne("Backend.Modules.PagosEnvios.Entities.Envio", "Envio")
+                        .WithMany("Seguimientos")
                         .HasForeignKey("EnvioId")
                         .OnDelete(DeleteBehavior.Cascade)
                         .IsRequired();
+
+                    b.Navigation("Envio");
                 });
 
             modelBuilder.Entity("Backend.Modules.PedidosPromociones.Entities.HistorialPedido", b =>
@@ -2528,7 +2545,7 @@ namespace Backend.Migrations
 
             modelBuilder.Entity("Backend.Modules.PedidosPromociones.Entities.PedidoDetalle", b =>
                 {
-                    b.HasOne("Backend.Modules.EmpresasTiendas.Entities.Almacen", null)
+                    b.HasOne("Backend.Modules.EmpresasTiendas.Entities.Almacen", "Almacen")
                         .WithMany()
                         .HasForeignKey("AlmacenId")
                         .OnDelete(DeleteBehavior.SetNull)
@@ -2541,14 +2558,18 @@ namespace Backend.Migrations
                         .IsRequired()
                         .HasConstraintName("fk_pedidos_detalles_pedido_empresa_id");
 
-                    b.HasOne("Backend.Modules.Catalogo.Entities.ProductoVariante", null)
+                    b.HasOne("Backend.Modules.Catalogo.Entities.ProductoVariante", "Variante")
                         .WithMany()
                         .HasForeignKey("VarianteId")
                         .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired()
                         .HasConstraintName("fk_pedidos_detalles_variante_id");
 
+                    b.Navigation("Almacen");
+
                     b.Navigation("PedidoEmpresa");
+
+                    b.Navigation("Variante");
                 });
 
             modelBuilder.Entity("Backend.Modules.PedidosPromociones.Entities.PedidoEmpresa", b =>
@@ -2734,6 +2755,11 @@ namespace Backend.Migrations
                     b.Navigation("Movimientos");
                 });
 
+            modelBuilder.Entity("Backend.Modules.PagosEnvios.Entities.Envio", b =>
+                {
+                    b.Navigation("Seguimientos");
+                });
+
             modelBuilder.Entity("Backend.Modules.PedidosPromociones.Entities.EstadoPedido", b =>
                 {
                     b.Navigation("HistorialesEstadoAnterior");
@@ -2749,12 +2775,16 @@ namespace Backend.Migrations
                 {
                     b.Navigation("HistorialPedidos");
 
+                    b.Navigation("Pagos");
+
                     b.Navigation("PedidosEmpresas");
                 });
 
             modelBuilder.Entity("Backend.Modules.PedidosPromociones.Entities.PedidoEmpresa", b =>
                 {
                     b.Navigation("Detalles");
+
+                    b.Navigation("Envios");
 
                     b.Navigation("HistorialPedidos");
                 });

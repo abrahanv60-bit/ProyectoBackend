@@ -3,11 +3,13 @@ using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 using Backend.Modules.Catalogo.DTOs;
 using Backend.Modules.Catalogo.Entities;
+using Backend.Modules.UsuariosSeguridad.Services;
 
 namespace Backend.Modules.Catalogo.Controllers;
 
 [ApiController]
 [Route("api/productos-variantes")]
+[AppAuthorize]
 public class ProductosVariantesController : ControllerBase
 {
     private readonly AppDbContext _context;
@@ -18,6 +20,7 @@ public class ProductosVariantesController : ControllerBase
     }
 
     [HttpGet]
+    [AppAllowAnonymous]
     public async Task<ActionResult<IEnumerable<ProductoVarianteResponseDto>>> GetAll(
         [FromQuery] long? productoId,
         [FromQuery] bool? activa,
@@ -39,10 +42,15 @@ public class ProductosVariantesController : ControllerBase
             .OrderBy(v => v.Sku)
             .ToListAsync(cancellationToken);
 
-        return Ok(variantes.Select(ToDto));
+        var stockPorVariante = await ObtenerStockPorVarianteAsync(
+            variantes.Select(v => v.VarianteId),
+            cancellationToken);
+
+        return Ok(variantes.Select(v => ToDto(v, stockPorVariante.GetValueOrDefault(v.VarianteId, 0))));
     }
 
     [HttpGet("{id:long}")]
+    [AppAllowAnonymous]
     public async Task<ActionResult<ProductoVarianteResponseDto>> GetById(
         long id,
         CancellationToken cancellationToken)
@@ -56,7 +64,8 @@ public class ProductosVariantesController : ControllerBase
         if (variante is null)
             return NotFound(new { mensaje = $"Variante con ID {id} no encontrada." });
 
-        return Ok(ToDto(variante));
+        var stock = await ObtenerStockVarianteAsync(id, cancellationToken);
+        return Ok(ToDto(variante, stock));
     }
 
     [HttpPost]
@@ -64,11 +73,17 @@ public class ProductosVariantesController : ControllerBase
         [FromBody] ProductoVarianteCreateDto input,
         CancellationToken cancellationToken)
     {
-        var productoExiste = await _context.Set<Productos>()
-            .AnyAsync(p => p.ProductoId == input.ProductoId, cancellationToken);
+        var productoTiendaId = await _context.Productos
+            .AsNoTracking()
+            .Where(p => p.ProductoId == input.ProductoId)
+            .Select(p => (long?)p.TiendaId)
+            .FirstOrDefaultAsync(cancellationToken);
 
-        if (!productoExiste)
+        if (!productoTiendaId.HasValue)
             return NotFound(new { mensaje = $"Producto con ID {input.ProductoId} no encontrado." });
+
+        if (!HttpContext.GetAuthUser()!.PuedeGestionarTienda(productoTiendaId.Value))
+            return AuthHelper.ForbiddenResult("No tienes permiso para crear variantes en productos de otra tienda.");
 
         var sku = input.Sku.Trim();
 
@@ -96,7 +111,7 @@ public class ProductosVariantesController : ControllerBase
         _context.ProductosVariantes.Add(variante);
         await _context.SaveChangesAsync(cancellationToken);
 
-        var response = ToDto(variante);
+        var response = ToDto(variante, 0);
         return CreatedAtAction(nameof(GetById), new { id = variante.VarianteId }, response);
     }
 
@@ -107,10 +122,14 @@ public class ProductosVariantesController : ControllerBase
         CancellationToken cancellationToken)
     {
         var variante = await _context.ProductosVariantes
+            .Include(v => v.Producto)
             .FirstOrDefaultAsync(v => v.VarianteId == id, cancellationToken);
 
         if (variante is null)
             return NotFound(new { mensaje = $"Variante con ID {id} no encontrada." });
+
+        if (!HttpContext.GetAuthUser()!.PuedeGestionarTienda(variante.Producto.TiendaId))
+            return AuthHelper.ForbiddenResult("No tienes permiso para modificar variantes de otra tienda.");
 
         var sku = input.Sku.Trim();
 
@@ -141,17 +160,22 @@ public class ProductosVariantesController : ControllerBase
                 .ThenInclude(va => va.Atributo)
             .FirstAsync(v => v.VarianteId == id, cancellationToken);
 
-        return Ok(ToDto(actualizada));
+        var stock = await ObtenerStockVarianteAsync(id, cancellationToken);
+        return Ok(ToDto(actualizada, stock));
     }
 
     [HttpDelete("{id:long}")]
     public async Task<IActionResult> Delete(long id, CancellationToken cancellationToken)
     {
         var variante = await _context.ProductosVariantes
+            .Include(v => v.Producto)
             .FirstOrDefaultAsync(v => v.VarianteId == id, cancellationToken);
 
         if (variante is null)
             return NotFound(new { mensaje = $"Variante con ID {id} no encontrada." });
+
+        if (!HttpContext.GetAuthUser()!.PuedeGestionarTienda(variante.Producto.TiendaId))
+            return AuthHelper.ForbiddenResult("No tienes permiso para eliminar variantes de otra tienda.");
 
         _context.ProductosVariantes.Remove(variante);
 
@@ -171,6 +195,7 @@ public class ProductosVariantesController : ControllerBase
     }
 
     [HttpGet("{id:long}/atributos")]
+    [AppAllowAnonymous]
     public async Task<ActionResult<IEnumerable<VarianteAtributoResponseDto>>> GetAtributos(
         long id,
         CancellationToken cancellationToken)
@@ -234,6 +259,13 @@ public class ProductosVariantesController : ControllerBase
         int atributoId,
         CancellationToken cancellationToken)
     {
+        var varianteTiendaId = await ObtenerTiendaDeVarianteAsync(id, cancellationToken);
+        if (!varianteTiendaId.HasValue)
+            return NotFound(new { mensaje = $"Variante con ID {id} no encontrada." });
+
+        if (!HttpContext.GetAuthUser()!.PuedeGestionarTienda(varianteTiendaId.Value))
+            return AuthHelper.ForbiddenResult("No tienes permiso para modificar atributos de variantes de otra tienda.");
+
         var varianteAtributo = await _context.VariantesAtributos
             .FirstOrDefaultAsync(va => va.VarianteId == id && va.AtributoId == atributoId, cancellationToken);
 
@@ -258,11 +290,12 @@ public class ProductosVariantesController : ControllerBase
         bool permitirActualizacion,
         CancellationToken cancellationToken)
     {
-        var varianteExiste = await _context.ProductosVariantes
-            .AnyAsync(v => v.VarianteId == varianteId, cancellationToken);
-
-        if (!varianteExiste)
+        var varianteTiendaId = await ObtenerTiendaDeVarianteAsync(varianteId, cancellationToken);
+        if (!varianteTiendaId.HasValue)
             return NotFound(new { mensaje = $"Variante con ID {varianteId} no encontrada." });
+
+        if (!HttpContext.GetAuthUser()!.PuedeGestionarTienda(varianteTiendaId.Value))
+            return AuthHelper.ForbiddenResult("No tienes permiso para modificar atributos de variantes de otra tienda.");
 
         var atributo = await _context.Atributos
             .FirstOrDefaultAsync(a => a.AtributoId == atributoId, cancellationToken);
@@ -307,7 +340,36 @@ public class ProductosVariantesController : ControllerBase
             ToDto(nuevo, atributo));
     }
 
-    private static ProductoVarianteResponseDto ToDto(ProductoVariante v) => new()
+    private Task<long?> ObtenerTiendaDeVarianteAsync(long varianteId, CancellationToken cancellationToken) =>
+        _context.ProductosVariantes
+            .AsNoTracking()
+            .Where(v => v.VarianteId == varianteId)
+            .Select(v => (long?)v.Producto.TiendaId)
+            .FirstOrDefaultAsync(cancellationToken);
+
+    private async Task<Dictionary<long, int>> ObtenerStockPorVarianteAsync(
+        IEnumerable<long> varianteIds,
+        CancellationToken cancellationToken)
+    {
+        var ids = varianteIds.Distinct().ToList();
+        if (ids.Count == 0)
+            return [];
+
+        return await _context.Inventarios
+            .AsNoTracking()
+            .Where(i => ids.Contains(i.VarianteId) && i.Almacen.Activo)
+            .GroupBy(i => i.VarianteId)
+            .Select(g => new { VarianteId = g.Key, Stock = g.Sum(i => i.StockDisponible) })
+            .ToDictionaryAsync(x => x.VarianteId, x => x.Stock, cancellationToken);
+    }
+
+    private async Task<int> ObtenerStockVarianteAsync(long varianteId, CancellationToken cancellationToken) =>
+        await _context.Inventarios
+            .AsNoTracking()
+            .Where(i => i.VarianteId == varianteId && i.Almacen.Activo)
+            .SumAsync(i => (int?)i.StockDisponible, cancellationToken) ?? 0;
+
+    private static ProductoVarianteResponseDto ToDto(ProductoVariante v, int stockDisponible) => new()
     {
         VarianteId = v.VarianteId,
         ProductoId = v.ProductoId,
@@ -318,6 +380,7 @@ public class ProductosVariantesController : ControllerBase
         PesoKg = v.PesoKg,
         EsDefault = v.EsDefault,
         Activa = v.Activa,
+        StockDisponible = stockDisponible,
         Atributos = v.VariantesAtributos
             .OrderBy(va => va.Atributo.Nombre)
             .Select(va => ToDto(va, va.Atributo))

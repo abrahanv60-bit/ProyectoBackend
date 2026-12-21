@@ -12,7 +12,7 @@ public class CrearDireccionDto
 
     [Required(ErrorMessage = "El código ISO de país es obligatorio.")]
     [StringLength(2, MinimumLength = 2, ErrorMessage = "El código ISO de país debe tener exactamente 2 caracteres.")]
-    [RegularExpression("^[A-Z]{2}$", ErrorMessage = "El código ISO de país debe consistir en 2 letras mayúsculas (ej. BO, AR, US).")]
+    [RegularExpression("^[a-zA-Z]{2}$", ErrorMessage = "El código ISO de país debe consistir en 2 letras (ej. BO, AR, US).")]
     public string PaisIso { get; set; } = string.Empty;
 
     [Required(ErrorMessage = "El departamento o estado es obligatorio.")]

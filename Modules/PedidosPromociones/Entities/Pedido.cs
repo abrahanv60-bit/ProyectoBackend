@@ -1,3 +1,4 @@
+using Backend.Modules.PagosEnvios.Entities;
 using Backend.Modules.UsuariosSeguridad.Entities;
 
 namespace Backend.Modules.PedidosPromociones.Entities;
@@ -23,4 +24,5 @@ public class Pedido
     public Promocion? Promocion { get; set; }
     public ICollection<PedidoEmpresa> PedidosEmpresas { get; set; } = [];
     public ICollection<HistorialPedido> HistorialPedidos { get; set; } = [];
+    public ICollection<Pago> Pagos { get; set; } = [];
 }

@@ -76,7 +76,8 @@ public class PromocionConfiguration : IEntityTypeConfiguration<Promocion>
         builder.Property(x => x.Activa)
             .HasColumnName("activa")
             .IsRequired()
-            .HasDefaultValue(true);
+            .HasDefaultValue(true)
+            .HasSentinel(true);
 
         builder.HasOne(x => x.Tienda)
             .WithMany(t => t.Promociones)

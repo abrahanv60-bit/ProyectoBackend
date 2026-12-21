@@ -1,4 +1,5 @@
 using Backend.Modules.EmpresasTiendas.Entities;
+using Backend.Modules.PagosEnvios.Entities;
 
 namespace Backend.Modules.PedidosPromociones.Entities;
 
@@ -27,4 +28,5 @@ public class PedidoEmpresa
     public Tienda Tienda { get; set; } = null!;
     public ICollection<PedidoDetalle> Detalles { get; set; } = [];
     public ICollection<HistorialPedido> HistorialPedidos { get; set; } = [];
+    public ICollection<Envio> Envios { get; set; } = [];
 }

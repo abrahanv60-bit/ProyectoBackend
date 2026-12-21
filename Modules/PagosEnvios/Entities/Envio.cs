@@ -1,3 +1,6 @@
+using Backend.Modules.EmpresasTiendas.Entities;
+using Backend.Modules.PedidosPromociones.Entities;
+
 namespace Backend.Modules.PagosEnvios.Entities;
 
 public class Envio
@@ -13,4 +16,8 @@ public class Envio
     public DateTime? FechaDespacho { get; set; }
     public DateOnly? FechaEstimadaEntrega { get; set; }
     public DateTime? FechaEntregaReal { get; set; }
+
+    public PedidoEmpresa PedidoEmpresa { get; set; } = null!;
+    public Almacen? AlmacenOrigen { get; set; }
+    public ICollection<SeguimientoEnvio> Seguimientos { get; set; } = [];
 }

@@ -3,11 +3,13 @@ using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 using Backend.Modules.Catalogo.DTOs;
 using Backend.Modules.Catalogo.Entities;
+using Backend.Modules.UsuariosSeguridad.Services;
 
 namespace Backend.Modules.Catalogo.Controllers;
 
 [ApiController]
 [Route("api/atributos")]
+[AppAuthorize(SoloAdminPlataforma = true)]
 public class AtributosController : ControllerBase
 {
     private static readonly HashSet<string> TiposDatoPermitidos = ["TEXTO", "NUMERO", "COLOR_HEX"];
@@ -19,6 +21,7 @@ public class AtributosController : ControllerBase
     }
 
     [HttpGet]
+    [AppAllowAnonymous]
     public async Task<ActionResult<IEnumerable<AtributoResponseDto>>> GetAll(
         [FromQuery] string? tipoDato,
         CancellationToken cancellationToken)
@@ -43,6 +46,7 @@ public class AtributosController : ControllerBase
     }
 
     [HttpGet("{id:int}")]
+    [AppAllowAnonymous]
     public async Task<ActionResult<AtributoResponseDto>> GetById(int id, CancellationToken cancellationToken)
     {
         var atributo = await _context.Atributos

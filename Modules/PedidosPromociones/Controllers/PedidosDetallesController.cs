@@ -1,7 +1,7 @@
 using Backend.Data;
 using Backend.Modules.PedidosPromociones.DTOs;
-using Backend.Modules.PedidosPromociones.Entities;
 using Backend.Modules.PedidosPromociones.Services;
+using Backend.Modules.UsuariosSeguridad.Services;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 
@@ -9,7 +9,7 @@ namespace Backend.Modules.PedidosPromociones.Controllers;
 
 [ApiController]
 [Route("api/[controller]")]
-[PedidosAuthorize]
+[AppAuthorize]
 public class PedidosDetallesController : ControllerBase
 {
     private readonly AppDbContext _context;
@@ -20,7 +20,7 @@ public class PedidosDetallesController : ControllerBase
     }
 
     [HttpGet("subpedido/{pedidoEmpresaId:long}")]
-    public async Task<ActionResult<IEnumerable<PedidoDetalle>>> GetBySubpedido(
+    public async Task<ActionResult<IEnumerable<PedidoDetalleResponseDto>>> GetBySubpedido(
         long pedidoEmpresaId,
         CancellationToken cancellationToken)
     {
@@ -33,24 +33,25 @@ public class PedidosDetallesController : ControllerBase
         if (subpedidoInfo is null)
             return NotFound(new { mensaje = $"Sub-pedido con ID {pedidoEmpresaId} no encontrado." });
 
-        var currentUser = HttpContext.GetPedidosAuthUser()!;
-        if (!currentUser.EsAdmin
+        var currentUser = HttpContext.GetAuthUser()!;
+        if (!currentUser.EsAdminPlataforma
             && subpedidoInfo.PedidoUsuarioId != currentUser.UsuarioId
             && !currentUser.TiendasIds.Contains(subpedidoInfo.TiendaId))
         {
-            return PedidosAuthHelper.ForbiddenResult("No tienes permiso para acceder a los detalles de este sub-pedido.");
+            return AuthHelper.ForbiddenResult("No tienes permiso para acceder a los detalles de este sub-pedido.");
         }
 
         var detalles = await _context.PedidosDetalles
             .AsNoTracking()
             .Where(d => d.PedidoEmpresaId == pedidoEmpresaId)
+            .OrderBy(d => d.PedidoDetalleId)
             .ToListAsync(cancellationToken);
 
-        return Ok(detalles);
+        return Ok(detalles.Select(PedidosPromocionesHelper.ToDetalleDto));
     }
 
     [HttpGet("{id:long}")]
-    public async Task<ActionResult<PedidoDetalle>> GetById(long id, CancellationToken cancellationToken)
+    public async Task<ActionResult<PedidoDetalleResponseDto>> GetById(long id, CancellationToken cancellationToken)
     {
         var resultado = await _context.PedidosDetalles
             .AsNoTracking()
@@ -66,23 +67,25 @@ public class PedidosDetallesController : ControllerBase
         if (resultado is null)
             return NotFound(new { mensaje = $"Detalle con ID {id} no encontrado." });
 
-        var currentUser = HttpContext.GetPedidosAuthUser()!;
-        if (!currentUser.EsAdmin
+        var currentUser = HttpContext.GetAuthUser()!;
+        if (!currentUser.EsAdminPlataforma
             && resultado.PedidoUsuarioId != currentUser.UsuarioId
             && !currentUser.TiendasIds.Contains(resultado.TiendaId))
         {
-            return PedidosAuthHelper.ForbiddenResult("No tienes permiso para acceder a este detalle de pedido.");
+            return AuthHelper.ForbiddenResult("No tienes permiso para acceder a este detalle de pedido.");
         }
 
-        return Ok(resultado.Detalle);
+        return Ok(PedidosPromocionesHelper.ToDetalleDto(resultado.Detalle));
     }
 
     [HttpPost]
-    public async Task<ActionResult<PedidoDetalle>> Create(
+    [AppAuthorize(SoloAdminPlataforma = true)]
+    public async Task<ActionResult<PedidoDetalleResponseDto>> Create(
         [FromBody] CrearDetalleIndividualDto input,
         CancellationToken cancellationToken)
     {
         var subpedido = await _context.PedidosEmpresas
+            .Include(pe => pe.Tienda)
             .Include(pe => pe.Detalles)
             .Include(pe => pe.PromocionTienda)
             .Include(pe => pe.Pedido)
@@ -94,12 +97,31 @@ public class PedidosDetallesController : ControllerBase
         if (subpedido is null)
             return NotFound(new { mensaje = $"Sub-pedido con ID {input.PedidoEmpresaId} no encontrado." });
 
-        var currentUser = HttpContext.GetPedidosAuthUser()!;
-        if (!currentUser.EsAdmin
-            && subpedido.Pedido.UsuarioId != currentUser.UsuarioId
-            && !currentUser.TiendasIds.Contains(subpedido.TiendaId))
+        var varianteTiendaId = await _context.ProductosVariantes
+            .AsNoTracking()
+            .Where(v => v.VarianteId == input.VarianteId)
+            .Select(v => (long?)v.Producto.TiendaId)
+            .FirstOrDefaultAsync(cancellationToken);
+
+        if (!varianteTiendaId.HasValue)
+            return NotFound(new { mensaje = $"Variante con ID {input.VarianteId} no encontrada." });
+
+        if (varianteTiendaId.Value != subpedido.TiendaId)
+            return BadRequest(new { mensaje = $"La variante {input.VarianteId} no pertenece a la tienda {subpedido.TiendaId}." });
+
+        if (input.AlmacenId.HasValue)
         {
-            return PedidosAuthHelper.ForbiddenResult("No tienes permiso para agregar detalles a este sub-pedido.");
+            var almacenEmpresaId = await _context.Almacenes
+                .AsNoTracking()
+                .Where(a => a.AlmacenId == input.AlmacenId.Value)
+                .Select(a => (long?)a.EmpresaId)
+                .FirstOrDefaultAsync(cancellationToken);
+
+            if (!almacenEmpresaId.HasValue)
+                return NotFound(new { mensaje = $"Almacén con ID {input.AlmacenId.Value} no encontrado." });
+
+            if (almacenEmpresaId.Value != subpedido.Tienda.EmpresaId)
+                return BadRequest(new { mensaje = $"El almacén {input.AlmacenId.Value} no pertenece a la empresa de la tienda {subpedido.TiendaId}." });
         }
 
         var (valido, errDet, detalle) = PedidosPromocionesHelper.ConstruirDetalle(input);
@@ -125,6 +147,6 @@ public class PedidosDetallesController : ControllerBase
         await _context.SaveChangesAsync(cancellationToken);
         await transaction.CommitAsync(cancellationToken);
 
-        return CreatedAtAction(nameof(GetById), new { id = detalle.PedidoDetalleId }, detalle);
+        return CreatedAtAction(nameof(GetById), new { id = detalle.PedidoDetalleId }, PedidosPromocionesHelper.ToDetalleDto(detalle));
     }
 }
