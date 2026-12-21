@@ -9,9 +9,14 @@ public class CarritoConfigurations : IEntityTypeConfiguration<Carrito>
     public void Configure(EntityTypeBuilder<Carrito> builder)
     {
         builder.ToTable("carritos", table =>
+        {
             table.HasCheckConstraint(
                 "ck_carritos_estado",
-                "estado IN ('ACTIVO', 'CONVERTIDO', 'ABANDONADO')"));
+                "estado IN ('ACTIVO', 'CONVERTIDO', 'ABANDONADO')");
+            table.HasCheckConstraint(
+                "ck_carritos_usuario_o_token",
+                "usuario_id IS NOT NULL OR token_sesion IS NOT NULL");
+        });
 
         builder.HasKey(x => x.CarritoId)
             .HasName("pk_carritos");
@@ -25,8 +30,7 @@ public class CarritoConfigurations : IEntityTypeConfiguration<Carrito>
 
         builder.Property(x => x.TokenSesion)
             .HasColumnName("token_sesion")
-            .HasMaxLength(120)
-            .IsRequired();
+            .HasMaxLength(120);
 
         builder.HasIndex(x => x.TokenSesion)
             .IsUnique()
@@ -34,6 +38,7 @@ public class CarritoConfigurations : IEntityTypeConfiguration<Carrito>
 
         builder.Property(x => x.Estado)
             .HasColumnName("estado")
+            .HasDefaultValue(CarritoEstados.ACTIVO)
             .HasConversion<string>()
             .HasMaxLength(20)
             .IsRequired();
@@ -45,7 +50,8 @@ public class CarritoConfigurations : IEntityTypeConfiguration<Carrito>
 
         builder.Property(x => x.ActualizadoEn)
             .HasColumnName("actualizado_en")
-            .IsRequired();
+            .IsRequired()
+            .HasDefaultValueSql("CURRENT_TIMESTAMP");
 
         builder.HasOne(x => x.Usuario)
             .WithMany()

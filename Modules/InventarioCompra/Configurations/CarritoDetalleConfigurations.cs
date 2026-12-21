@@ -2,6 +2,8 @@ using Backend.Modules.InventarioCompra.Entities;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Metadata.Builders;
 
+using Backend.Modules.Catalogo.Entities;
+
 namespace Backend.Modules.InventarioCompra.Configurations;
 
 public class CarritoDetalleConfigurations : IEntityTypeConfiguration<CarritoDetalle>
@@ -45,6 +47,10 @@ public class CarritoDetalleConfigurations : IEntityTypeConfiguration<CarritoDeta
             .HasConstraintName("fk_carritos_detalles_carrito_id")
             .OnDelete(DeleteBehavior.Cascade);
 
-        
+        builder.HasOne<ProductoVariante>()
+            .WithMany()
+            .HasForeignKey(x => x.VarianteId)
+            .HasConstraintName("fk_carritos_detalles_variante_id")
+            .OnDelete(DeleteBehavior.Cascade);
     }
 }

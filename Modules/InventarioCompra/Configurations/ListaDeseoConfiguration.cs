@@ -2,6 +2,8 @@ using Backend.Modules.InventarioCompra.Entities;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Metadata.Builders;
 
+using Backend.Modules.Catalogo.Entities;
+
 namespace Backend.Modules.InventarioCompra.Configurations;
 
 public class ListaDeseoConfiguration : IEntityTypeConfiguration<ListaDeseo>
@@ -40,6 +42,10 @@ public class ListaDeseoConfiguration : IEntityTypeConfiguration<ListaDeseo>
             .HasConstraintName("fk_listas_deseos_usuario_id")
             .OnDelete(DeleteBehavior.Cascade);
 
-        
+        builder.HasOne<ProductoVariante>()
+            .WithMany()
+            .HasForeignKey(x => x.VarianteId)
+            .HasConstraintName("fk_listas_deseos_variante_id")
+            .OnDelete(DeleteBehavior.NoAction);
     }
 }

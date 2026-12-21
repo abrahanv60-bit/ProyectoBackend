@@ -5,7 +5,7 @@ namespace Backend.Modules.Catalogo.DTOs;
 public class ProductoCreateDto
 {
     [Range(1, long.MaxValue, ErrorMessage = "tienda_id debe ser mayor que cero.")]
-    public int TiendaId { get; set; }
+    public long TiendaId { get; set; }
 
     [Range(1, int.MaxValue, ErrorMessage = "marca_id debe ser mayor que cero.")]
     public int? MarcaId { get; set; }
@@ -60,7 +60,7 @@ public class ProductoUpdateDto
 public class ProductoResponseDto
 {
     public long ProductoId { get; set; }
-    public int TiendaId { get; set; }
+    public long TiendaId { get; set; }
     public int? MarcaId { get; set; }
     public string? MarcaNombre { get; set; }
     public string Nombre { get; set; } = string.Empty;

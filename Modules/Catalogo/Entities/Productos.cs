@@ -5,7 +5,7 @@ namespace Backend.Modules.Catalogo.Entities;
 public class Productos
 {
     public long ProductoId { get; set; }
-    public int TiendaId { get; set; }
+    public long TiendaId { get; set; }
     public int? MarcaId { get; set; }
     public string Nombre { get; set; } = string.Empty;
     public string Slug { get; set; } = string.Empty;

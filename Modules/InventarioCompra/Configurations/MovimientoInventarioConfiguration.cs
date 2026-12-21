@@ -73,6 +73,6 @@ public class MovimientoInventarioConfiguration : IEntityTypeConfiguration<Movimi
             .WithMany()
             .HasForeignKey(x => x.UsuarioId)
             .HasConstraintName("fk_movimientos_inventario_usuario_id")
-            .OnDelete(DeleteBehavior.SetNull);
+            .OnDelete(DeleteBehavior.NoAction);
     }
 }

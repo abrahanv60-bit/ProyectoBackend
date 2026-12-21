@@ -1,6 +1,8 @@
 using Backend.Modules.PedidosPromociones.Entities;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Metadata.Builders;
+using Backend.Modules.Catalogo.Entities;
+using Backend.Modules.EmpresasTiendas.Entities;
 
 namespace Backend.Modules.PedidosPromociones.Configurations;
 
@@ -25,7 +27,6 @@ public class PedidoDetalleConfiguration : IEntityTypeConfiguration<PedidoDetalle
             .HasColumnName("pedido_empresa_id")
             .IsRequired();
 
-        // TODO: Agregar FK hacia productos_variantes(variante_id) ON DELETE RESTRICT cuando se integre Módulo 3 (Catalogo)
         builder.Property(x => x.VarianteId)
             .HasColumnName("variante_id")
             .IsRequired();
@@ -33,7 +34,6 @@ public class PedidoDetalleConfiguration : IEntityTypeConfiguration<PedidoDetalle
         builder.HasIndex(x => x.VarianteId)
             .HasDatabaseName("ix_pedidos_detalles_variante_id");
 
-        // TODO: Agregar FK hacia almacenes(almacen_id) ON DELETE SET NULL cuando se integre Módulo 2 (EmpresasTiendas)
         builder.Property(x => x.AlmacenId)
             .HasColumnName("almacen_id");
 
@@ -81,5 +81,17 @@ public class PedidoDetalleConfiguration : IEntityTypeConfiguration<PedidoDetalle
             .HasForeignKey(x => x.PedidoEmpresaId)
             .HasConstraintName("fk_pedidos_detalles_pedido_empresa_id")
             .OnDelete(DeleteBehavior.Cascade);
+
+        builder.HasOne<ProductoVariante>()
+            .WithMany()
+            .HasForeignKey(x => x.VarianteId)
+            .HasConstraintName("fk_pedidos_detalles_variante_id")
+            .OnDelete(DeleteBehavior.Restrict);
+
+        builder.HasOne<Almacen>()
+            .WithMany()
+            .HasForeignKey(x => x.AlmacenId)
+            .HasConstraintName("fk_pedidos_detalles_almacen_id")
+            .OnDelete(DeleteBehavior.SetNull);
     }
 }

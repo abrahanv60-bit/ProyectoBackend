@@ -2,7 +2,7 @@ namespace Backend.Modules.Catalogo.Entities;
 
 public class ProductosImagenes
 {
-    public int ImagenId { get; set;}
+    public long ImagenId { get; set;}
     public long ProductoId { get; set; }
     public long? VarianteId { get; set; }
     public string Url { get; set; } = string.Empty;

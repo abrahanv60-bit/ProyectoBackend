@@ -21,7 +21,6 @@ public class PedidoEmpresaConfiguration : IEntityTypeConfiguration<PedidoEmpresa
             .HasColumnName("pedido_id")
             .IsRequired();
 
-        // TODO: Agregar FK hacia tiendas(tienda_id) ON DELETE RESTRICT cuando se integre Módulo 2 (EmpresasTiendas)
         builder.Property(x => x.TiendaId)
             .HasColumnName("tienda_id")
             .IsRequired();
@@ -105,5 +104,11 @@ public class PedidoEmpresaConfiguration : IEntityTypeConfiguration<PedidoEmpresa
             .HasForeignKey(x => x.PromocionTiendaId)
             .HasConstraintName("fk_pedidos_empresas_promocion_tienda_id")
             .OnDelete(DeleteBehavior.SetNull);
+
+        builder.HasOne(x => x.Tienda)
+            .WithMany(t => t.PedidosEmpresas)
+            .HasForeignKey(x => x.TiendaId)
+            .HasConstraintName("fk_pedidos_empresas_tienda_id")
+            .OnDelete(DeleteBehavior.Restrict);
     }
 }

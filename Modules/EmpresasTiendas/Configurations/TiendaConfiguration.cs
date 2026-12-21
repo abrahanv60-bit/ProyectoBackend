@@ -8,7 +8,12 @@ public class TiendaConfiguration : IEntityTypeConfiguration<Tienda>
 {
     public void Configure(EntityTypeBuilder<Tienda> builder)
     {
-        builder.ToTable("tiendas");
+        builder.ToTable("tiendas", t =>
+        {
+            t.HasCheckConstraint("ck_tiendas_tiempo_preparacion_horas", "tiempo_preparacion_horas >= 0");
+            t.HasCheckConstraint("ck_tiendas_calificacion_promedio", "calificacion_promedio >= 0 AND calificacion_promedio <= 5");
+            t.HasCheckConstraint("ck_tiendas_estado", "estado IN ('ACTIVA', 'PAUSADA', 'CERRADA')");
+        });
 
         builder.HasKey(x => x.TiendaId)
             .HasName("pk_tiendas");
@@ -91,13 +96,13 @@ public class TiendaConfiguration : IEntityTypeConfiguration<Tienda>
             .HasDefaultValueSql("CURRENT_TIMESTAMP");
 
         builder.HasOne(x => x.Empresa)
-            .WithMany()
+            .WithMany(e => e.Tienda)
             .HasForeignKey(x => x.EmpresaId)
             .HasConstraintName("fk_tiendas_empresa_id")
             .OnDelete(DeleteBehavior.Cascade);
 
         builder.HasOne(x => x.SucursalPrincipal)
-            .WithMany()
+            .WithMany(s => s.Tienda)
             .HasForeignKey(x => x.SucursalPrincipalId)
             .HasConstraintName("fk_tiendas_sucursal_principal_id")
             .OnDelete(DeleteBehavior.SetNull);

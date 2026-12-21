@@ -65,8 +65,7 @@ internal static class PedidosPasswordHasher
             return FixedTimeEqualsString(actualHex, storedHash.ToUpperInvariant());
         }
 
-        // Compatibilidad con contraseñas en texto plano creadas desde UsuariosController en desarrollo
-        return FixedTimeEqualsString(password, storedHash);
+        return false;
     }
 
     private static bool IsHex(string value)

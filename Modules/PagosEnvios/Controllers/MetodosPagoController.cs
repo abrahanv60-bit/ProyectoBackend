@@ -35,7 +35,7 @@ public class MetodosPagoController : ControllerBase
         return Ok(metodos);
     }
 
-    [HttpGet("{id:short}")]
+    [HttpGet("{id:int}")]
     public async Task<ActionResult<MetodoPagoResponseDto>> GetById(
         short id,
         CancellationToken cancellationToken)
@@ -90,7 +90,7 @@ public class MetodosPagoController : ControllerBase
             new { id = metodo.MetodoPagoId }, response);
     }
 
-    [HttpPut("{id:short}")]
+    [HttpPut("{id:int}")]
     public async Task<ActionResult<MetodoPagoResponseDto>> Update(
         short id,
         [FromBody] MetodoPagoUpdateDto input,
