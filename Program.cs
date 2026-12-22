@@ -1,5 +1,6 @@
 using System.Text.Json.Serialization;
 using Backend.Data;
+using Backend.Data.Seeding;
 using Backend.Infrastructure;
 using Backend.Modules.InventarioCompra.Services;
 using Backend.Modules.PedidosPromociones.Services;
@@ -64,6 +65,16 @@ builder.Services.AddControllers()
 builder.Services.AddOpenApi();
 
 var app = builder.Build();
+
+// Seeding idempotente de datos ficticios (solo Development)
+if (app.Environment.IsDevelopment())
+{
+    var soloSeed = args.Contains("--seed-only", StringComparer.OrdinalIgnoreCase);
+    await DataSeeder.SeedAsync(app.Services, propagarErrores: soloSeed);
+
+    if (soloSeed)
+        return;
+}
 
 app.UseExceptionHandler();
 
